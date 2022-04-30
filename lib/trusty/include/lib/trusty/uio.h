@@ -24,31 +24,56 @@
 #ifndef __LIB_TRUSTY_UIO_H
 #define __LIB_TRUSTY_UIO_H
 
+#include <kernel/usercopy.h>
 #include <sys/types.h>
-#include <uthread.h>
 
-typedef struct iovec_kern {
-	void		*base;
-	size_t		len;
-} iovec_kern_t;
+struct iovec_kern {
+    void* iov_base;
+    size_t iov_len;
+};
 
-typedef struct iovec_user {
-	user_addr_t	base;
-	uint32_t	len;
-} iovec_user_t;
+struct iovec_user {
+    user_addr_t iov_base;
+    user_size_t iov_len;
+};
 
+struct iovec_iter {
+    uint iov_index;
+    uint iov_cnt;
+    size_t data_offset;
+};
 
-ssize_t membuf_to_kern_iovec(const iovec_kern_t *iov, uint iov_cnt,
-                             const uint8_t *buf, size_t len);
+static inline struct iovec_iter iovec_iter_create(uint iov_cnt) {
+    struct iovec_iter iter = {.iov_cnt = iov_cnt};
+    return iter;
+}
 
+static inline int iovec_iter_has_next(const struct iovec_iter* iter) {
+    return iter->iov_index < iter->iov_cnt;
+}
 
-ssize_t kern_iovec_to_membuf(uint8_t *buf, size_t len,
-                             const iovec_kern_t *iov, uint iov_cnt);
+ssize_t membuf_to_kern_iovec(const struct iovec_kern* iov,
+                             uint iov_cnt,
+                             const uint8_t* buf,
+                             size_t len);
 
-ssize_t membuf_to_user_iovec(user_addr_t iov_uaddr, uint iov_cnt,
-                             const uint8_t *buf, size_t cb);
+ssize_t kern_iovec_to_membuf(uint8_t* buf,
+                             size_t len,
+                             const struct iovec_kern* iov,
+                             uint iov_cnt);
 
-ssize_t user_iovec_to_membuf(uint8_t *buf, size_t len,
-                             user_addr_t iov_uaddr, uint iov_cnt);
+ssize_t membuf_to_user_iovec(user_addr_t iov_uaddr,
+                             uint iov_cnt,
+                             const uint8_t* buf,
+                             size_t cb);
 
+ssize_t user_iovec_to_membuf(uint8_t* buf,
+                             size_t len,
+                             user_addr_t iov_uaddr,
+                             uint iov_cnt);
+
+ssize_t user_iovec_to_membuf_iter(uint8_t* buf,
+                                  size_t len,
+                                  user_addr_t iov_uaddr,
+                                  struct iovec_iter* iter);
 #endif

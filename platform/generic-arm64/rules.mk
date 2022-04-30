@@ -33,11 +33,18 @@ endif
 ARM_CPU := armv8-a
 WITH_SMP := 1
 
-MEMBASE ?= $(KERNEL_BASE)
+ifneq (2,$(GIC_VERSION))
+ARM_MERGE_FIQ_IRQ := true
+endif
+
+MEMBASE ?= 0
 MEMSIZE ?= 1
 
 GLOBAL_INCLUDES += \
 	$(LOCAL_DIR)/include
+
+MODULE_DEFINES += \
+	GIC_VERSION=$(GIC_VERSION) \
 
 MODULE_SRCS += \
 	$(LOCAL_DIR)/debug.c \
@@ -55,5 +62,12 @@ GLOBAL_DEFINES += \
 
 LINKER_SCRIPT += \
 	$(BUILDDIR)/system-onesegment.ld
+
+# SMC service support
+MODULE_INCLUDES += \
+	$(TRUSTY_TOP)/trusty/kernel/services/smc/include \
+
+MODULE_SRCS += \
+	$(LOCAL_DIR)/smc_service_access_policy.c \
 
 include make/module.mk

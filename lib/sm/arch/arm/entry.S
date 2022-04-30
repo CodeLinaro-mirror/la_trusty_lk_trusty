@@ -28,14 +28,13 @@
 
 #include <kernel/vm.h>
 
-/* sm_sched_nonsecure(uint32_t retval, smc32_args_t *args) */
+#if !LIB_SM_CUSTOM_SCHED_NONSECURE
+/* sm_sched_nonsecure(uint32_t retval, struct smc32_args *args) */
 FUNCTION(sm_sched_nonsecure)
+	push	{r4-r7}
 	push	{r1, lr}
-
-.Lfastcall_complete:
 	mov	r1, r0
 
-.Lreturn_sm_err:
 #if LIB_SM_WITH_PLATFORM_NS_RETURN
 	bl	platform_ns_return
 #else
@@ -43,28 +42,15 @@ FUNCTION(sm_sched_nonsecure)
 	smc	#0
 #endif
 
-	tst	r0, #(1 << 30)		/* Check calling convention */
-	movne	r1, #SM_ERR_NOT_SUPPORTED
-	bne	.Lreturn_sm_err
-
-	tst	r0, #(1 << 31)		/* Check if fastcall */
-	beq	.Lstdcall		/* handle stdcall */
-
-	push	{r0-r3}
-	ubfxne	r0, r0, #24, #6		/* r0 = entity */
-	ldrne	r14, =sm_fastcall_table
-	ldrne	r14, [r14, r0, lsl #2]
-
-	mov	r0, sp			/* r0 = smc_args_t* args */
-	blx	r14
-	add	sp, #(4 * SMC_NUM_ARGS)
-
-	b	.Lfastcall_complete
-
-.Lstdcall:
 	pop	{r12, lr}
-	stmia	r12, {r0-r3}
+
+	/* Write struct smc32_args (top bits of client_id are left unchanged */
+	stmia	r12, {r0-r3, r7}
+
+	pop	{r4-r7}
+
 	bx	lr
+#endif
 
 #if LIB_SM_WITH_PLATFORM_RESET
 FUNCTION(sm_reset)
@@ -123,14 +109,3 @@ FUNCTION(platform_reset)
 
 .Lall_done:
 	b	arm_reset
-
-FUNCTION(smc_fastcall_secure_monitor)
-	ldrh	r1, [r0]	/* r1 = function# */
-	ldr	r2, =sm_nr_fastcall_functions
-	ldr	r2, [r2]
-	cmp	r1, r2
-	ldrlo	r2, =sm_fastcall_function_table
-	ldrlo	r2, [r2, r1, lsl#2]
-	rsblos	r1, r2, #1	/* This will set the same flags as the cmp above */
-	ldrhs	r2, =smc_undefined
-	bx	r2

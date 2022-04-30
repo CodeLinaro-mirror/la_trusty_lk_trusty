@@ -25,14 +25,21 @@ LOCAL_DIR := $(GET_LOCAL_DIR)
 
 MODULE := $(LOCAL_DIR)
 
+GLOBAL_DEFINES += \
+	WITH_LIB_SM=1 \
+
 GLOBAL_INCLUDES += \
 	$(LOCAL_DIR)/include
 
 MODULE_SRCS += \
-	$(LOCAL_DIR)/halt.c \
 	$(LOCAL_DIR)/sm.c \
 	$(LOCAL_DIR)/smcall.c \
 	$(LOCAL_DIR)/ns_mem.c \
+	$(LOCAL_DIR)/shared_mem.c \
+
+MODULE_DEPS += \
+	trusty/kernel/lib/extmem \
+	trusty/kernel/lib/version \
 
 include $(LOCAL_DIR)/arch/$(ARCH)/rules.mk
 

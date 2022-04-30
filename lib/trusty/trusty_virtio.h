@@ -24,33 +24,34 @@
 
 #pragma once
 
-#include <sys/types.h>
-#include <list.h>
 #include <lib/sm.h>
+#include <list.h>
+#include <sys/types.h>
 
 __BEGIN_CDECLS
 
 enum {
-	VDEV_STATE_RESET = 0,
-	VDEV_STATE_ACTIVE,
+    VDEV_STATE_RESET = 0,
+    VDEV_STATE_ACTIVE,
 };
 
 struct vdev;
 
 struct vdev_ops {
-	size_t   (*descr_sz)(struct vdev *vd);
-	ssize_t  (*get_descr)(struct vdev *vd, void *descr);
-	status_t (*probe)(struct vdev *vd, void *descr);
-	status_t (*reset)(struct vdev *vd);
-	status_t (*kick_vqueue)(struct vdev *vd, uint vqid);
+    size_t (*descr_sz)(struct vdev* vd);
+    ssize_t (*get_descr)(struct vdev* vd, void* descr);
+    status_t (*probe)(struct vdev* vd, void* descr);
+    status_t (*reset)(struct vdev* vd);
+    status_t (*kick_vqueue)(struct vdev* vd, uint vqid);
 };
 
 struct vdev {
-	volatile int state;
-	uint   devid;
-	uint   descr_offset;
-	struct list_node node;
-	const struct vdev_ops *ops;
+    volatile int state;
+    uint devid;
+    uint descr_offset;
+    ext_mem_client_id_t client_id;
+    struct list_node node;
+    const struct vdev_ops* ops;
 };
 
 typedef uint64_t ns_paddr_t;
@@ -58,22 +59,31 @@ typedef uint64_t ns_paddr_t;
 /*
  * Register virtio device
  */
-status_t virtio_register_device(struct vdev *vd);
+status_t virtio_register_device(struct vdev* vd);
 
 /*
  * Retrieve device description to be shared with NS side
  */
-ssize_t virtio_get_description(ns_paddr_t descr_pa, ns_size_t sz, uint mmu_flags);
+ssize_t virtio_get_description(ext_mem_client_id_t client_id,
+                               ext_mem_obj_id_t descr_id,
+                               ns_size_t sz,
+                               uint mmu_flags);
 
 /*
  * Called by NS side to finilize initialization
  */
-status_t virtio_start(ns_paddr_t descr_pa, ns_size_t sz, uint mmu_flags);
+status_t virtio_start(ext_mem_client_id_t client_id,
+                      ext_mem_obj_id_t descr_id,
+                      ns_size_t sz,
+                      uint mmu_flags);
 
 /*
  * Called by NS side to deinitialize virtio subsystem
  */
-status_t virtio_stop(ns_paddr_t descr_pa, ns_size_t sz, uint mmu_flags);
+status_t virtio_stop(ext_mem_client_id_t client_id,
+                     ext_mem_obj_id_t descr_id,
+                     ns_size_t sz,
+                     uint mmu_flags);
 
 /*
  *  Reset virtio device with specified device id
@@ -85,7 +95,4 @@ status_t virtio_device_reset(uint devid);
  */
 status_t virtio_kick_vq(uint devid, uint vqid);
 
-
 __END_CDECLS
-
-

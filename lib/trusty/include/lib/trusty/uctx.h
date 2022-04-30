@@ -28,20 +28,29 @@
 #include <sys/types.h>
 
 #include <lib/trusty/handle.h>
+#include <lib/trusty/sys_fd.h>
 
-typedef struct uctx uctx_t;
+struct uctx;
 
 typedef uint32_t handle_id_t;
 
-#define INVALID_HANDLE_ID  (0xFFFFFFFFu)
+#define INVALID_HANDLE_ID ((handle_id_t)0xFFFFFFFF)
 
-int uctx_create(void *priv, uctx_t **ctx);
-void uctx_destroy(uctx_t *ctx);
-void *uctx_get_priv(uctx_t *ctx);
-uctx_t *current_uctx(void);
+int uctx_create(void* priv, struct uctx** ctx);
+void uctx_destroy(struct uctx* ctx);
+void* uctx_get_priv(struct uctx* ctx);
+struct uctx* current_uctx(void);
 
-int uctx_handle_install(uctx_t *ctx, handle_t *handle, handle_id_t *id);
-int uctx_handle_remove(uctx_t *ctx, handle_id_t handle_id, handle_t **handle_ptr);
-int uctx_handle_get(uctx_t *ctx, handle_id_t handle_id, handle_t **handle_ptr);
+int uctx_handle_install(struct uctx* ctx,
+                        struct handle* handle,
+                        handle_id_t* id);
+int uctx_handle_remove(struct uctx* ctx,
+                       handle_id_t handle_id,
+                       struct handle** handle_ptr);
+int uctx_handle_get(struct uctx* ctx,
+                    handle_id_t handle_id,
+                    struct handle** handle_ptr);
+
+const struct sys_fd_ops* uctx_get_fd_ops(uint32_t fd);
 
 #endif

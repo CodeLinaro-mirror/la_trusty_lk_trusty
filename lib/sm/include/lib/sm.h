@@ -23,64 +23,84 @@
 #ifndef __SM_H
 #define __SM_H
 
+#include <lib/extmem/extmem.h>
+#include <lib/sm/smcall.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <sys/types.h>
-#include <lib/sm/smcall.h>
 
 typedef uint64_t ns_addr_t;
 typedef uint32_t ns_size_t;
 
-typedef struct ns_page_info {
-	uint64_t attr;
-} ns_page_info_t;
+struct ns_page_info {
+    uint64_t attr;
+};
 
-typedef struct smc32_args {
-	uint32_t smc_nr;
-	uint32_t params[SMC_NUM_PARAMS];
-} smc32_args_t;
+struct smc32_args {
+    uint32_t smc_nr;
+    uint32_t params[SMC_NUM_PARAMS];
+    ext_mem_obj_id_t client_id;
+};
 
-#define SMC32_ARGS_INITIAL_VALUE(args) {0, {0}}
+#define SMC32_ARGS_INITIAL_VALUE(args) \
+    { 0, {0}, 0 }
 
-typedef long (*smc32_handler_t)(smc32_args_t *args);
+typedef long (*smc32_handler_t)(struct smc32_args* args);
 
-typedef struct smc32_entity {
-	smc32_handler_t fastcall_handler;
-	smc32_handler_t nopcall_handler;
-	smc32_handler_t stdcall_handler;
-} smc32_entity_t;
+struct smc32_entity {
+    smc32_handler_t fastcall_handler;
+    smc32_handler_t nopcall_handler;
+    smc32_handler_t stdcall_handler;
+};
+
+/* Get selected api version. */
+uint32_t sm_get_api_version(void);
+
+/**
+ * sm_check_and_lock_api_version - Check and lock api version
+ * @api_version_wanted: Version wanted.
+ *
+ * Check if the currently selected api version is greater or equal to
+ * @api_version_wanted and prevent changing the selected api version to a
+ * a version that would change that answer.
+ *
+ * Return: true if currently connected client support @api_version_wanted.
+ */
+bool sm_check_and_lock_api_version(uint32_t api_version_wanted);
 
 /* Schedule Secure OS */
-long sm_sched_secure(smc32_args_t *args);
+long sm_sched_secure(struct smc32_args* args);
 
 /* Schedule Non-secure OS */
-void sm_sched_nonsecure(long retval, smc32_args_t *args);
+void sm_sched_nonsecure(long retval, struct smc32_args* args);
 
 /* Handle an interrupt */
 enum handler_return sm_handle_irq(void);
 void sm_handle_fiq(void);
 
 /* Version */
-long smc_sm_api_version(smc32_args_t *args);
+long smc_sm_api_version(struct smc32_args* args);
 
 /* Interrupt controller irq/fiq support */
-long smc_intc_get_next_irq(smc32_args_t *args);
-long smc_intc_request_fiq(smc32_args_t *args);
-status_t sm_intc_fiq_enter(void); /* return 0 to enter ns-fiq handler, return non-0 to return */
+long smc_intc_get_next_irq(struct smc32_args* args);
+long smc_intc_request_fiq(struct smc32_args* args);
+long smc_intc_fiq_resume(struct smc32_args* args);
+/* return 0 to enter ns-fiq handler, return non-0 to return */
+status_t sm_intc_fiq_enter(void);
 void sm_intc_fiq_exit(void);
+void sm_intc_enable_interrupts(void);
 
 /* Get the argument block passed in by the bootloader */
-status_t sm_get_boot_args(void **boot_argsp, size_t *args_sizep);
+status_t sm_get_boot_args(void** boot_argsp, size_t* args_sizep);
 
 /* Release bootloader arg block */
 void sm_put_boot_args(void);
 
 /* Register handler(s) for an entity */
-status_t sm_register_entity(uint entity_nr, smc32_entity_t *entity);
+status_t sm_register_entity(uint entity_nr, struct smc32_entity* entity);
 
-/* Helper function to get NS memory buffer info out of smc32 call params */
-status_t smc32_decode_mem_buf_info(struct smc32_args *args, ns_addr_t *ppa,
-                                   ns_size_t *psz, uint *pmmu);
+status_t sm_decode_ns_memory_attr(struct ns_page_info* pinf,
+                                  ns_addr_t* ppa,
+                                  uint* pmmu);
 
 #endif /* __SM_H */
-

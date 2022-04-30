@@ -1,6 +1,8 @@
-#!/usr/bin/python
+#!/bin/sh
+"." "`dirname $0`/../../../../../trusty/vendor/google/aosp/scripts/envsetup.sh"
+"exec" "$PY3" "$0" "$@"
 
-# Copyright 2013 Google Inc. +All rights reserved.
+# Copyright 2013-2017 Google Inc. +All rights reserved.
 #
 # Permission is hereby granted, free of charge, to any person obtaining
 # a copy of this software and associated documentation files
@@ -56,7 +58,7 @@ Only syscalls with 4 or less arguments are supported.
 """
 
 copyright_header = """/*
- * Copyright (c) 2013 Google Inc. All rights reserved
+ * Copyright (c) 2012-2018 LK Trusty Authors. All Rights Reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining
  * a copy of this software and associated documentation files
@@ -83,27 +85,79 @@ autogen_header = """
 /* This file is auto-generated. !!! DO NOT EDIT !!! */
 
 """
+clang_format_off = "/* clang-format off */\n\n"
+
 
 includes_header = "#include <%s>\n"
 
-# header file defines macros for asm
-# see include/asm.h in lk
-asm_header = "asm.h"
 
-syscall_stub = """
-.section .text.%(sys_fn)s
-FUNCTION(%(sys_fn)s)
+class Architecture:
+    def __init__(self, syscall_stub):
+        self.syscall_stub = syscall_stub
+
+arch_dict = {
+    "arm" : Architecture (
+        syscall_stub = """
+.section .text._trusty_%(sys_fn)s
+.arm
+.balign 4
+.global _trusty_%(sys_fn)s
+.type _trusty_%(sys_fn)s,STT_FUNC
+_trusty_%(sys_fn)s:
     ldr     r12, =__NR_%(sys_fn)s
-    swi     #0
+    svc     #0
     bx      lr
-"""
+.size _trusty_%(sys_fn)s,.-_trusty_%(sys_fn)s
+"""),
+    "arm64" : Architecture (
+        # Note: for arm64 we're using "mov" to set the syscall number instead of
+        # "ldr" because of an assembler bug. The ldr instruction would always
+        # load from a constant pool instead of encoding the constant in the
+        # instruction. For arm64, "mov" should work for the range of constants
+        # we care about.
+        syscall_stub = """
+.section .text._trusty_%(sys_fn)s
+.balign 4
+.global _trusty_%(sys_fn)s
+.type _trusty_%(sys_fn)s,STT_FUNC
+_trusty_%(sys_fn)s:
+    mov     x12, #__NR_%(sys_fn)s
+    svc     #0
+    ret
+.size _trusty_%(sys_fn)s,.-_trusty_%(sys_fn)s
+"""),
+    "x86" : Architecture (
+        syscall_stub = """
+.global _trusty_%(sys_fn)s
+.type _trusty_%(sys_fn)s,STT_FUNC
+_trusty_%(sys_fn)s:
+    pushfq
+    pushq %%rbp
+    pushq %%rbx
+    pushq %%r15
+    movq $__NR_%(sys_fn)s, %%rax
+    leaq .L%(sys_fn)s_sysreturn(%%rip), %%rbx
+    movq %%rsp, %%rbp
+    sysenter
+.L%(sys_fn)s_sysreturn:
+    popq %%r15
+    popq %%rbx
+    popq %%rbp
+    popfq
+    ret
+.size _trusty_%(sys_fn)s,.-_trusty_%(sys_fn)s
+"""),
+}
 
 syscall_define = "#define __NR_%(sys_fn)s\t\t%(sys_nr)s\n"
 
-syscall_proto = "%(sys_rt)s %(sys_fn)s (%(sys_args)s);\n"
+syscall_proto = "%(sys_rt)s _trusty_%(sys_fn)s(%(sys_args)s);\n"
 
 asm_ifdef = "\n#ifndef ASSEMBLY\n"
-asm_endif = "\n#endif"
+asm_endif = "\n#endif\n"
+
+beg_cdecls = "\n__BEGIN_CDECLS\n"
+end_cdecls = "\n__END_CDECLS\n"
 
 syscall_def = "DEF_SYSCALL"
 
@@ -121,57 +175,95 @@ syscall_pat = (
 
 syscall_re = re.compile(syscall_pat)
 
+syscall_rust_proto = '    pub fn _trusty_%(sys_fn)s(%(rust_args)s) -> %(rust_rt)s;\n'
+beg_rust = 'extern "C" {\n'
+end_rust = '}\n'
 
-def perror(line, err_str):
-    sys.stderr.write("Error processing line %s:\n%s" % (line, err_str))
+def fatal_parse_error(line, err_str):
+    sys.stderr.write("Error processing line %r:\n%s\n" % (line, err_str))
+    sys.exit(2)
 
 
+BUILTIN_TYPES = set(['char', 'int', 'long', 'void'])
+for i in [8, 16, 32, 64]:
+    BUILTIN_TYPES.add('int%d_t' % i)
+    BUILTIN_TYPES.add('uint%d_t' % i)
 
-def parse_check_def(line):
+def reformat_c_to_rust(arg):
+    m = re.match(r"(const )?(struct )?(.*?)\s*( ?\* ?)?$", arg)
+    is_const = m.group(1) is not None
+    ty = m.group(3)
+    is_ptr = m.group(4) is not None
+    rust_arg = ''
+    if '*' in ty:
+        fatal_parse_error(line, "Rust arg reformatting needs to be "
+                          "extended to handle double indirection.")
+    if is_ptr:
+        rust_arg += '*%s ' % ('const' if is_const else 'mut')
+    rust_arg += ty
+    return rust_arg
+
+def parse_check_def(line, struct_types):
     """
     Parse a DEF_SYSCALL line and check for errors
     Returns various components from the line.
     """
 
-    try:
-        gd = syscall_re.match(line).groupdict()
+    m = syscall_re.match(line)
+    if m is None:
+        fatal_parse_error(line, "Line did not match expected pattern.")
+    gd = m.groupdict()
 
-        sys_nr_args = int(gd['sys_nr_args'])
-        sys_args = gd['sys_args']
+    sys_nr_args = int(gd['sys_nr_args'])
+    sys_args = gd['sys_args']
+    sys_args_list = re.split(r'\s*,\s*', sys_args) if sys_args else []
 
-        # check nr args
-        if sys_nr_args > 4:
-            perror(line, "Only syscalls with up to 4 arguments"
-                         "are supported.\n")
-            return None
+    if sys_nr_args > 4:
+        fatal_parse_error(line, "Only syscalls with up to 4 arguments are "
+                          "supported.")
 
-        if sys_nr_args > 0:
-            sys_args_list = re.split(r'\s*,\s*', sys_args)
+    if sys_nr_args != len(sys_args_list):
+        fatal_parse_error(line, "Expected %d syscall arguments, got %d." %
+                          (sys_nr_args, len(sys_args_list)))
 
-            if len(sys_args_list) > sys_nr_args:
-                perror(line, "Too many arguments supplied\n")
-                return None
-            elif len(sys_args_list) < sys_nr_args:
-                perror(line, "Too few arguments supplied\n")
-                return None
-        else:
-            if sys_args != None:
-                perror(line, "Too many arguments supplied\n")
-                return None
+    # Find struct types in the arguments.
+    for arg in sys_args_list:
+        # Remove arg name.
+        arg = re.sub(r"\s*\w+$", "", arg)
+        # Remove trailing pointer.
+        arg = re.sub(r"\s*\*$", "", arg)
+        # Remove initial const.
+        arg = re.sub(r"^const\s+", "", arg)
+        # Ignore the type if it's obviously not a struct.
+        if arg in BUILTIN_TYPES:
+            continue
+        # Require explicit struct declarations, because forward declaring
+        # typedefs is tricky.
+        if not arg.startswith("struct "):
+            fatal_parse_error(line, "Not an integer type or explicit struct "
+                              "type: %r. Don't use typedefs." % arg)
+        struct_types.add(arg)
 
-            gd['sys_args'] = 'void'
+    # Reformat arguments into Rust syntax
+    rust_args = []
+    for arg in sys_args_list:
+        m = re.match(r"(.*?)(\w+)$", arg)
+        ty = m.group(1)
+        name = m.group(2)
+        rust_args.append('%s: %s' % (name, reformat_c_to_rust(ty)))
+    gd['rust_args'] = ', '.join(rust_args)
+    gd['rust_rt'] = reformat_c_to_rust(gd['sys_rt'])
 
-        return gd
+    # In C, a forward declaration with an empty list of arguments has an
+    # unknown number of arguments. Set it to 'void' to declare there are
+    # zero arguments.
+    if sys_nr_args == 0:
+        gd['sys_args'] = 'void'
 
-    except:
-        sys.stderr.write("Exception encounterd while processing"
-                         " line: %s\n" % line)
-        import traceback
-        traceback.print_exc()
-        return None
+    return gd
 
 
-def process_table(table_file, std_file, stubs_file, verify):
+def process_table(table_file, std_file, stubs_file, rust_file, verify, arch):
     """
     Process a syscall table and generate:
     1. A sycall stubs file
@@ -181,6 +273,9 @@ def process_table(table_file, std_file, stubs_file, verify):
     define_lines = ""
     proto_lines = "\n"
     stub_lines = ""
+    rust_lines = ""
+
+    struct_types = set()
 
     tbl = open(table_file, "r")
     for line in tbl:
@@ -191,15 +286,13 @@ def process_table(table_file, std_file, stubs_file, verify):
         if not line.startswith(syscall_def):
             continue
 
-        params = parse_check_def(line)
-
-        if params is None:
-            sys.exit(2)
+        params = parse_check_def(line, struct_types)
 
         if not verify:
             define_lines += syscall_define % params
             proto_lines += syscall_proto % params
-            stub_lines += syscall_stub % params
+            stub_lines += arch.syscall_stub % params
+            rust_lines += syscall_rust_proto % params
 
 
     tbl.close()
@@ -210,16 +303,29 @@ def process_table(table_file, std_file, stubs_file, verify):
     if std_file is not None:
         with open(std_file, "w") as std:
             std.writelines(copyright_header + autogen_header)
+            std.writelines(clang_format_off)
             std.writelines(define_lines + asm_ifdef)
-            std.writelines(proto_lines + asm_endif)
+            std.writelines("\n")
+            std.writelines(includes_header % "lk/compiler.h")
+            std.writelines(includes_header % "stdint.h")
+            std.writelines(beg_cdecls)
+            # Forward declare the struct types.
+            std.writelines("\n")
+            std.writelines([t + ";\n" for t in sorted(struct_types)])
+            std.writelines(proto_lines + end_cdecls + asm_endif)
 
     if stubs_file is not None:
         with open(stubs_file, "w") as stubs:
             stubs.writelines(copyright_header + autogen_header)
-            stubs.writelines(includes_header % asm_header)
-            if std_file is not None:
-                stubs.writelines(includes_header % std_file)
+            stubs.writelines(includes_header % "trusty_syscalls.h")
             stubs.writelines(stub_lines)
+
+    if rust_file is not None:
+        with open(rust_file, "w") as rust:
+            rust.writelines(copyright_header + autogen_header)
+            rust.writelines(beg_rust)
+            rust.writelines(rust_lines)
+            rust.writelines(end_rust)
 
 
 def main():
@@ -229,13 +335,19 @@ def main():
     op = OptionParser(usage=usage)
     op.add_option("-v", "--verify", action="store_true",
             dest="verify", default=False,
-            help="Sanity check syscall table. Do not generate any files.")
+            help="Check syscall table. Do not generate any files.")
     op.add_option("-d", "--std-header", type="string",
             dest="std_file", default=None,
             help="path to syscall defintions header file.")
     op.add_option("-s", "--stubs-file", type="string",
             dest="stub_file", default=None,
             help="path to syscall assembly stubs file.")
+    op.add_option("-r", "--rust-file", type="string",
+            dest="rust_file", default=None,
+            help="path to rust declarations file")
+    op.add_option("-a", "--arch", type="string",
+            dest="arch", default="arm",
+            help="arch of stub assembly files: " + str(arch_dict.keys()))
 
     (opts, args) = op.parse_args()
 
@@ -248,7 +360,8 @@ def main():
             op.print_help()
             sys.exit(1)
 
-    process_table(args[0], opts.std_file, opts.stub_file, opts.verify)
+    process_table(args[0], opts.std_file, opts.stub_file, opts.rust_file,
+                  opts.verify, arch_dict[opts.arch])
 
 
 if __name__ == '__main__':

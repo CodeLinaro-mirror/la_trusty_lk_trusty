@@ -26,17 +26,15 @@
 
 #include "smc.h"
 
-void platform_dputc(char c)
-{
-	generic_arm64_smc(SMC_FC_DEBUG_PUTC, c, 0, 0);
+void platform_dputc(char c) {
+    generic_arm64_smc(SMC_FC_DEBUG_PUTC, (unsigned long)c, 0, 0);
 }
 
-int platform_dgetc(char *c, bool wait)
-{
-	int ret = -1;
+int platform_dgetc(char* c, bool wait) {
+    int ret = -1;
 
-	while (wait)
-		thread_sleep(100);
+    while (wait)
+        thread_sleep(100);
 
-	return ret;
+    return ret;
 }

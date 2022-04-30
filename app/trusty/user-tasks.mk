@@ -1,5 +1,5 @@
 #
-# Copyright (c) 2014, Google, Inc. All rights reserved
+# Copyright (c) 2014-2018, Google, Inc. All rights reserved
 #
 # Permission is hereby granted, free of charge, to any person obtaining
 # a copy of this software and associated documentation files
@@ -21,74 +21,250 @@
 # SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #
 
-$(info Include Trusty user tasks support)
-
 #
 # Input variables
 #
+#   TRUSTY_BUILTIN_USER_TASKS  - list of compiled from source user tasks to be included into final image
 #   TRUSTY_PREBUILT_USER_TASKS - list of precompiled user tasks to be included into final image
-#   TRUSTY_ALL_USER_TASKS      - list of compiled from source user tasks to be included into final image
+#   	These prebuilt task modules must include a manifest binary and app elf binary, e.g.:
+#   		TRUSTY_PREBUILT_USER_TASKS += trusty/app/some_prebuilt_app
+#
+#			Add the following files from the pre-compiled app:
+#			- trusty/app/some_prebuilt_app/some_prebuilt_app.elf
+#			- trusty/app/some_prebuilt_app/some_prebuilt_app.manifest
 #
 
-# generate user task build rule: $(1): user task
-define user-task-build-rule
-$(eval XBIN_NAME := $(notdir $(1)))\
-$(eval XBIN_TOP_MODULE := $(1))\
-$(eval XBIN_TYPE := USER_TASK)\
-$(eval XBIN_ARCH := $(TRUSTY_USER_ARCH))\
-$(eval XBIN_BUILDDIR := $(BUILDDIR)/user_tasks/$(1))\
-$(eval XBIN_LINKER_SCRIPT := $(XBIN_BUILDDIR)/user_task.ld)\
-$(eval XBIN_LDFLAGS := )\
-$(eval include make/xbin.mk)
+$(info Include Trusty user tasks support)
+
+TRUSTY_APP_DIR := $(GET_LOCAL_DIR)
+
+# generate trusty app or library build rules:
+# $(1): path to app source dir (module name)
+#
+# Note: this function must be eval'd after calling it
+#
+# Other input variables, shared across all apps
+# TRUSTY_APP_BASE_LDFLAGS: LDFLAGS for the app
+# ARCH: Architecture of the app
+# TRUSTY_APP_ALIGNMENT: Alignment of app image (defaults to 1)
+# TRUSTY_APP_MEMBASE: App base address, if fixed
+# TRUSTY_APP_SYMTAB_ENABLED: If true do not strip symbols from the
+# 		resulting app binary
+# TRUSTY_USERSPACE: Boolean indicating that the app should be built for the
+# 		trusty userspace
+#
+define trusty-build-rule
+# MODULE should be set to the parent module when including userspace_recurse.mk.
+# In this case we are trying to build a top-level app or library, and need to
+# isolate this build from the kernel build. In order to isolate the top level
+# library (or app) module from the kernel build system, we save the kernel
+# module flags (to a synthetic parent module, KERNEL), clear those flags, then
+# include the library via DEPENDENCY_MODULE. After finishing with the rules for
+# the library, we will restore the kernel flags from their saved values.
+DEPENDENCY_MODULE := $(1)
+MODULE := KERNEL
+include make/userspace_recurse.mk
 endef
 
+TRUSTY_TOP_LEVEL_BUILDDIR := $(BUILDDIR)
+TRUSTY_APP_BUILDDIR := $(BUILDDIR)/user_tasks
+TRUSTY_LIBRARY_BUILDDIR := $(BUILDDIR)/lib
+
+GLOBAL_USER_RUSTFLAGS += -L dependency=$(TRUSTY_LIBRARY_BUILDDIR)
+
+GLOBAL_CRATE_COUNT := 0
+RUST_ANALYZER_CRATES :=
+
+# Save userspace-global variables so we can restore kernel state
+TRUSTY_KERNEL_SAVED_ARCH := $(ARCH)
+TRUSTY_KERNEL_SAVED_ALLOW_FP_USE := $(ALLOW_FP_USE)
+TRUSTY_KERNEL_SAVED_SCS_ENABLED := $(SCS_ENABLED)
+
+# while compiling user space we allow FP support
+ALLOW_FP_USE := true
+
+# tell the arch-specific makefiles to set flags required for SCS if supported
+SCS_ENABLED := $(call TOBOOL,$(USER_SCS_ENABLED))
+
+# Building trusty userspace
+TRUSTY_USERSPACE := true
+
+# Used by LTO, could be combined with TRUSTY_USERSPACE after this lands
+USER_TASK_MODULE := true
+
+ARCH := $(TRUSTY_USER_ARCH)
+# Re-derive the standard arch name using the new arch.
+$(eval $(call standard_name_for_arch,STANDARD_ARCH_NAME,$(ARCH),$(SUBARCH)))
+
+# Override tools for the userspace arch
+include arch/$(ARCH)/toolchain.mk
+
+include $(TRUSTY_APP_DIR)/arch/$(TRUSTY_USER_ARCH)/rules.mk
+
 # generate list of all user tasks we need to build
+# include the legacy TRUSTY_ALL_USER_TASKS variable for projects that still use
+# it. This will be removed in the future and all projects should use
+# TRUSTY_BUILTIN_USER_TASKS directly.
+TRUSTY_BUILTIN_USER_TASKS := $(TRUSTY_BUILTIN_USER_TASKS) \
+                             $(TRUSTY_ALL_USER_TASKS) \
+                             $(TRUSTY_USER_TESTS)
 
+ALL_USER_TASKS := $(TRUSTY_BUILTIN_USER_TASKS) $(TRUSTY_LOADABLE_USER_TASKS) $(TRUSTY_RUST_USER_TESTS)
 # sort and remove duplicates
-TRUSTY_USER_TASKS := $(sort $(TRUSTY_USER_TASKS))
+ALL_USER_TASKS := $(sort $(ALL_USER_TASKS))
 
-ALLUSER_TASK_OBJS := $(foreach t, $(TRUSTY_ALL_USER_TASKS),\
-   $(addsuffix /$(notdir $(t)).elf, $(t)))
+TRUSTY_APP_BASE_LDFLAGS := $(GLOBAL_SHARED_LDFLAGS) -z max-page-size=4096 -z separate-loadable-segments
+TRUSTY_APP_ALIGNMENT := 4096
+TRUSTY_APP_MEMBASE :=
+TRUSTY_APP_SYMTAB_ENABLED := $(SYMTAB_ENABLED)
 
-ALLUSER_TASK_OBJS := $(addprefix $(BUILDDIR)/user_tasks/,$(ALLUSER_TASK_OBJS))
-
-# Add prebuilt user tasks
-ALLUSER_TASK_OBJS += $(TRUSTY_PREBUILT_USER_TASKS)
+$(info ALL_USER_TASKS: $(ALL_USER_TASKS))
 
 #
 # Generate build rules for each user task
 #
-$(foreach t,$(TRUSTY_ALL_USER_TASKS),\
-   $(call user-task-build-rule,$(t)))
+$(foreach t,$(ALL_USER_TASKS),\
+   $(eval $(call trusty-build-rule,$(t))))
+
+# Add any prebuilt apps to the build.
+
+PREBUILT_OBJECTS := $(foreach t,$(TRUSTY_PREBUILT_USER_TASKS),\
+	$(t)/$(notdir $(t)).manifest $(t)/$(notdir $(t)).elf)
+PREBUILT_OBJECTS_DEST := $(addprefix $(BUILDDIR)/user_tasks/,$(PREBUILT_OBJECTS))
+$(PREBUILT_OBJECTS_DEST): $(BUILDDIR)/user_tasks/%: %
+	$(MKDIR)
+	cp $^ $(dir $@)/
+
+TRUSTY_BUILTIN_USER_TASKS += $(TRUSTY_PREBUILT_USER_TASKS)
+
+# Add rust crate tests to the list of built in apps
+RUST_USER_TEST_MODULES := $(addsuffix -test,$(TRUSTY_RUST_USER_TESTS))
+TRUSTY_BUILTIN_USER_TASKS += $(RUST_USER_TEST_MODULES)
+
+#
+# Generate loadable application packages
+#
+define loadable-app-build-rule
+$(eval APP_NAME := $(notdir $(1)))\
+$(eval APP_TOP_MODULE := $(1))\
+$(eval APP_BUILDDIR := $(BUILDDIR)/user_tasks/$(1))\
+$(eval include make/loadable_app.mk)
+endef
+
+# Sort and remove duplicates
+TRUSTY_LOADABLE_USER_TASKS := $(sort $(TRUSTY_LOADABLE_USER_TASKS))
+
+#
+# Generate build rules for each application
+#
+$(foreach t,$(TRUSTY_LOADABLE_USER_TASKS),\
+   $(call loadable-app-build-rule,$(t)))
+
+# Clear the list of loadable apps
+LOADABLE_APP_LIST :=
+
+# Sort and remove duplicates
+TRUSTY_USER_TESTS := $(sort $(TRUSTY_USER_TESTS) $(RUST_USER_TEST_MODULES))
+
+#
+# Generate build rules for test application
+#
+$(foreach t,$(TRUSTY_USER_TESTS),\
+   $(call loadable-app-build-rule,$(t)))
+
+# At this point LOADABLE_APP_LIST only contains user tests
+TRUSTY_LOADABLE_TEST_APPS := $(LOADABLE_APP_LIST)
+
+ifneq ($(strip $(TRUSTY_LOADABLE_TEST_APPS)),)
+
+TEST_PACKAGE_ZIP := $(BUILDDIR)/trusty_test_package.zip
+
+$(TEST_PACKAGE_ZIP): BUILDDIR := $(BUILDDIR)
+$(TEST_PACKAGE_ZIP): $(TRUSTY_LOADABLE_TEST_APPS)
+	@$(MKDIR)
+	@echo Creating Trusty test archive package
+	@echo "$^"
+	$(NOECHO)rm -f $@
+	$(NOECHO)(cd $(BUILDDIR) && zip -q -u -r $@ $(subst $(BUILDDIR)/,,$^))
+
+EXTRA_BUILDDEPS += $(TEST_PACKAGE_ZIP)
+
+endif
+
+
+#
+# Build a rust-project.json for rust-analyzer
+#
+RUST_PROJECT_JSON := $(BUILDDIR)/rust-project.json
+define RUST_PROJECT_JSON_CONTENTS :=
+{
+	"crates": [
+		$(call STRIP_TRAILING_COMMA,$(RUST_ANALYZER_CRATES))
+	]
+}
+endef
+RUST_PROJECT_JSON_CONTENTS := $(subst $(NEWLINE),\n,$(RUST_PROJECT_JSON_CONTENTS))
+RUST_PROJECT_JSON_CONTENTS := $(subst %,%%,$(RUST_PROJECT_JSON_CONTENTS))
+.PHONY: $(RUST_PROJECT_JSON)
+$(RUST_PROJECT_JSON): CONTENTS :=  $(RUST_PROJECT_JSON_CONTENTS)
+$(RUST_PROJECT_JSON):
+	@$(MKDIR)
+	@echo Creating rust-project.json for rust-analyzer
+	$(NOECHO)printf '$(CONTENTS)' > $@
+
+EXTRA_BUILDDEPS += $(RUST_PROJECT_JSON)
+
+
+# Restore kernel state
+ARCH := $(TRUSTY_KERNEL_SAVED_ARCH)
+ALLOW_FP_USE := $(TRUSTY_KERNEL_SAVED_ALLOW_FP_USE)
+SCS_ENABLED := $(TRUSTY_KERNEL_SAVED_SCS_ENABLED)
 
 #
 # Generate combined user task obj/bin if necessary
 #
-ifneq ($(strip $(ALLUSER_TASK_OBJS)),)
+ifneq ($(strip $(TRUSTY_BUILTIN_USER_TASKS)),)
 
-USER_TASKS_BIN := $(BUILDDIR)/user_tasks.bin
-USER_TASKS_OBJ := $(BUILDDIR)/user_tasks.o
+BUILTIN_TASK_MANIFESTS_BINARY := $(foreach t, $(TRUSTY_BUILTIN_USER_TASKS),\
+   $(_MODULES_$(t)_TRUSTY_APP_MANIFEST_BIN))
 
-GENERATED += $(USER_TASKS_OBJ) $(USER_TASKS_BIN)
+BUILTIN_TASK_ELFS := $(foreach t, $(TRUSTY_BUILTIN_USER_TASKS),\
+   $(_MODULES_$(t)_TRUSTY_APP_ELF))
 
-# Create a task.o from the concatenation of tasks to be made available.
-# To control placement in the final LK image, the tasks .data section is
-# renamed to .task.data, so it's picked up in a page-aligned part of the
-# data section by the linker script (allowing tasks to run, in-place).
+BUILTIN_TASK_OBJS := $(patsubst %.elf,%.o,$(BUILTIN_TASK_ELFS))
 
-$(USER_TASKS_BIN): $(ALLUSER_TASK_OBJS)
+$(BUILTIN_TASK_OBJS): CC := $(CC)
+$(BUILTIN_TASK_OBJS): GLOBAL_COMPILEFLAGS := $(GLOBAL_COMPILEFLAGS)
+$(BUILTIN_TASK_OBJS): ARCH_COMPILEFLAGS := $(ARCH_$(ARCH)_COMPILEFLAGS)
+$(BUILTIN_TASK_OBJS): USER_TASK_OBJ_ASM:=$(TRUSTY_APP_DIR)/appobj.S
+$(BUILTIN_TASK_OBJS): %.o: %.elf %.manifest $(USER_TASK_OBJ_ASM)
 	@$(MKDIR)
-	@echo combining tasks into $@: $(ALLUSER_TASK_OBJS)
-	$(NOECHO)cat $(ALLUSER_TASK_OBJS) > $@
+	@echo converting $< to $@
+	$(NOECHO)$(CC) -DUSER_TASK_ELF=\"$<\" -DMANIFEST_DATA=\"$(word 2,$^)\" $(GLOBAL_COMPILEFLAGS) $(ARCH_COMPILEFLAGS) -c $(USER_TASK_OBJ_ASM) -o $@
 
-$(USER_TASKS_OBJ): $(USER_TASKS_BIN)
-	@$(MKDIR)
-	@echo generating $@
-	$(NOECHO)$(LD) -r -b binary -o $@ $<
-	$(NOECHO)$(OBJCOPY) --prefix-sections=.task $@
-
-# Append USER_TASKS_OBJ to EXTRA_OBJ
-EXTRA_OBJS += $(USER_TASKS_OBJ)
+EXTRA_OBJS += $(BUILTIN_TASK_OBJS)
 
 endif
 
+# Reset app variables
+TRUSTY_APP :=
+TRUSTY_APP_NAME :=
+TRUSTY_APP_BASE_LDFLAGS :=
+TRUSTY_APP_ARCH :=
+TRUSTY_APP_ALIGNMENT :=
+TRUSTY_APP_MEMBASE :=
+TRUSTY_APP_SYMTAB_ENABLED :=
+TRUSTY_TOP_LEVEL_BUILDDIR :=
+TRUSTY_USERSPACE :=
+TRUSTY_USERSPACE_SAVED_ARCH :=
+TRUSTY_USERSPACE_SAVED_ALLOW_FP_USE :=
+TRUSTY_USERSPACE_SAVED_SCS_ENABLED :=
+USER_TASK_MODULE :=
+LOADABLE_APP_LIST :=
+TRUSTY_LOADABLE_USER_TASKS :=
+TEST_PACKAGE_ZIP :=
+RUST_PROJECT_JSON :=
+RUST_PROJECT_JSON_CONTENTS :=
+RUST_USER_TEST_MODULES :=
+RUST_ANALYZER_CRATES :=
+GLOBAL_CRATE_COUNT :=

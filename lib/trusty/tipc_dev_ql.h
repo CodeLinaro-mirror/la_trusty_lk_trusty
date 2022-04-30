@@ -23,17 +23,26 @@
 
 #pragma once
 
-#include <sys/types.h>
 #include <lib/sm.h>
+#include <sys/types.h>
 
-#define QL_TIPC_DEV_RESP        0x8000
-#define QL_TIPC_DEV_CONNECT     0x1
-#define QL_TIPC_DEV_GET_EVENT   0x2
-#define QL_TIPC_DEV_SEND        0x3
-#define QL_TIPC_DEV_RECV        0x4
-#define QL_TIPC_DEV_DISCONNECT  0x5
+#define QL_TIPC_DEV_RESP 0x8000
+#define QL_TIPC_DEV_CONNECT 0x1
+#define QL_TIPC_DEV_GET_EVENT 0x2
+#define QL_TIPC_DEV_SEND 0x3
+#define QL_TIPC_DEV_RECV 0x4
+#define QL_TIPC_DEV_DISCONNECT 0x5
 
-long ql_tipc_create_device(ns_addr_t buf_pa, ns_size_t buf_sz, uint mmu_flags);
-long ql_tipc_shutdown_device(ns_addr_t buf_pa);
+#define QL_TIPC_DEV_FC_HAS_EVENT 0x100
 
-long ql_tipc_handle_cmd(ns_addr_t buf_pa, ns_size_t cmd_sz);
+long ql_tipc_create_device(ext_mem_client_id_t client_id,
+                           ext_mem_obj_id_t buf_id,
+                           ns_size_t buf_sz,
+                           uint mmu_flags);
+long ql_tipc_shutdown_device(ext_mem_client_id_t client_id,
+                             ext_mem_obj_id_t buf_id);
+
+long ql_tipc_handle_cmd(ext_mem_client_id_t client_id,
+                        ext_mem_obj_id_t buf_id,
+                        ns_size_t cmd_sz,
+                        bool is_fc);

@@ -24,20 +24,5 @@
 #define __PLATFORM_GIC_H
 
 #define MAX_INT 1020
-#if ARCH_ARM64
-#define GIC_BASE_VIRT 0xffffffffffff0000
-#else
-#define GIC_BASE_VIRT 0xffff0000
-#endif
-#define GICBASE(b) (GIC_BASE_VIRT)
-
-#define GICC_SIZE (0x1000)
-#define GICD_SIZE (0x1000)
-
-#define GICC_OFFSET (0x0000)
-#define GICD_OFFSET (GICC_SIZE)
-
-#define GICC_BASE_VIRT (GIC_BASE_VIRT + GICC_OFFSET)
-#define GICD_BASE_VIRT (GIC_BASE_VIRT + GICD_OFFSET)
 
 #endif
