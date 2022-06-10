@@ -31,5 +31,7 @@ MODULES += \
 	trusty/kernel/app/uirqtest \
 	trusty/kernel/app/usercopytest \
 	trusty/kernel/app/userscstest \
+	trusty/kernel/lib/ktipc/test/srv \
+	trusty/kernel/lib/ktipc/test/main \
 
 include external/lk/kerneltests-inc.mk
