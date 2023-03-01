@@ -93,7 +93,11 @@ static int smc_service_handle_msg(const struct ktipc_port* port,
     struct smc_channel_ctx* channel_ctx = ctx;
     int rc;
     struct smc_msg request;
-    struct smc_msg response = {0};
+    union {
+        struct smc_msg msg;
+        struct smc_err err;
+    } response;
+    size_t response_len = sizeof(response.msg);
     struct smc_regs ret;
     uint32_t smc_nr;
 
@@ -103,12 +107,14 @@ static int smc_service_handle_msg(const struct ktipc_port* port,
         goto err;
     }
 
+    memset(&response, 0, sizeof(response));
     smc_nr = (uint32_t)request.params[0];
     rc = channel_ctx->policy.check_access(smc_nr);
     if (rc != NO_ERROR) {
         TRACEF("%s: failed (%d) client not allowed to call SMC number %x\n",
                __func__, rc, smc_nr);
-        response.params[0] = (ulong)ERR_ACCESS_DENIED;
+        response.err.code = ERR_ACCESS_DENIED;
+        response_len = sizeof(response.err);
         goto send_response;
     }
 
@@ -117,7 +123,8 @@ static int smc_service_handle_msg(const struct ktipc_port* port,
     if (rc != NO_ERROR) {
         TRACEF("%s: failed (%d) invalid request for SMC number %x\n", __func__,
                rc, smc_nr);
-        response.params[0] = (ulong)ERR_INVALID_ARGS;
+        response.err.code = ERR_INVALID_ARGS;
+        response_len = sizeof(response.err);
         goto send_response;
     }
 
@@ -129,14 +136,21 @@ static int smc_service_handle_msg(const struct ktipc_port* port,
     };
     ret = smc(&args);
 
-    response.params[0] = ret.r0;
-    response.params[1] = ret.r1;
-    response.params[2] = ret.r2;
-    response.params[3] = ret.r3;
+    if (ret.r0 == (ulong)SM_ERR_UNDEFINED_SMC) {
+        TRACEF("%s: unknown or failed smcall: %x\n", __func__, smc_nr);
+        response.err.code = ERR_GENERIC;
+        response_len = sizeof(response.err);
+        goto send_response;
+    }
+
+    response.msg.params[0] = ret.r0;
+    response.msg.params[1] = ret.r1;
+    response.msg.params[2] = ret.r2;
+    response.msg.params[3] = ret.r3;
 
 send_response:
-    rc = ktipc_send(channel, &response, sizeof(response));
-    if ((size_t)rc != sizeof(response)) {
+    rc = ktipc_send(channel, &response, response_len);
+    if ((size_t)rc != response_len) {
         TRACEF("%s: failed (%d) to send response\n", __func__, rc);
     }
 
