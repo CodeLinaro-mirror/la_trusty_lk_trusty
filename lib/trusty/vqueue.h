@@ -26,6 +26,7 @@
 
 #include <arch/ops.h>
 #include <kernel/event.h>
+#include <kernel/mutex.h>
 #include <lib/extmem/extmem.h>
 #include <lib/trusty/uio.h>
 #include <stdint.h>
@@ -74,6 +75,12 @@ struct vqueue_buf {
     struct vqueue_iovs out_iovs;
 };
 
+struct vqueue_mapped_list {
+    struct bst_root list;
+    mutex_t lock;
+    bool in_direction;
+};
+
 int vqueue_init(struct vqueue* vq,
                 uint32_t id,
                 ext_mem_client_id_t client_id,
@@ -90,8 +97,14 @@ int vqueue_get_avail_buf(struct vqueue* vq, struct vqueue_buf* iovbuf);
 
 int vqueue_map_iovs(ext_mem_client_id_t client_id,
                     struct vqueue_iovs* vqiovs,
-                    u_int flags);
-void vqueue_unmap_iovs(struct vqueue_iovs* vqiovs);
+                    u_int flags,
+                    struct vqueue_mapped_list* mapped_list);
+void vqueue_unmap_iovs(struct vqueue_iovs* vqiovs,
+                       struct vqueue_mapped_list* mapped_list);
+
+int vqueue_unmap_memid(ext_mem_obj_id_t id,
+                       struct vqueue_mapped_list* mapped_list[],
+                       int list_cnt);
 
 int vqueue_add_buf(struct vqueue* vq, struct vqueue_buf* buf, uint32_t len);
 
