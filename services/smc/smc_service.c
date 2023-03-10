@@ -93,11 +93,7 @@ static int smc_service_handle_msg(const struct ktipc_port* port,
     struct smc_channel_ctx* channel_ctx = ctx;
     int rc;
     struct smc_msg request;
-    union {
-        struct smc_msg msg;
-        struct smc_err err;
-    } response;
-    size_t response_len = sizeof(response.msg);
+    struct smc_response response = {0};
     struct smc_regs ret;
     uint32_t smc_nr;
 
@@ -107,14 +103,18 @@ static int smc_service_handle_msg(const struct ktipc_port* port,
         goto err;
     }
 
-    memset(&response, 0, sizeof(response));
     smc_nr = (uint32_t)request.params[0];
     rc = channel_ctx->policy.check_access(smc_nr);
     if (rc != NO_ERROR) {
         TRACEF("%s: failed (%d) client not allowed to call SMC number %x\n",
                __func__, rc, smc_nr);
-        response.err.code = ERR_ACCESS_DENIED;
-        response_len = sizeof(response.err);
+        /*
+         * callers of smc_read_response should not consume the struct smc_msg
+         * out parameter if the status code is negative but we write the error
+         * code into the message anyway out of an over-abundance of caution.
+         */
+        response.msg.params[0] = (ulong)ERR_ACCESS_DENIED;
+        response.rc = ERR_ACCESS_DENIED;
         goto send_response;
     }
 
@@ -123,8 +123,9 @@ static int smc_service_handle_msg(const struct ktipc_port* port,
     if (rc != NO_ERROR) {
         TRACEF("%s: failed (%d) invalid request for SMC number %x\n", __func__,
                rc, smc_nr);
-        response.err.code = ERR_INVALID_ARGS;
-        response_len = sizeof(response.err);
+        /* same reasoning as the ERR_ACCESS_DENIED case above */
+        response.msg.params[0] = (ulong)ERR_INVALID_ARGS;
+        response.rc = ERR_INVALID_ARGS;
         goto send_response;
     }
 
@@ -136,21 +137,19 @@ static int smc_service_handle_msg(const struct ktipc_port* port,
     };
     ret = smc(&args);
 
-    if (ret.r0 == (ulong)SM_ERR_UNDEFINED_SMC) {
-        TRACEF("%s: unknown or failed smcall: %x\n", __func__, smc_nr);
-        response.err.code = ERR_GENERIC;
-        response_len = sizeof(response.err);
-        goto send_response;
-    }
-
     response.msg.params[0] = ret.r0;
     response.msg.params[1] = ret.r1;
     response.msg.params[2] = ret.r2;
     response.msg.params[3] = ret.r3;
 
+    if ((int32_t)ret.r0 == SM_ERR_UNDEFINED_SMC) {
+        TRACEF("%s: unknown or failed smcall: %x\n", __func__, smc_nr);
+        response.rc = ERR_GENERIC;
+    }
+
 send_response:
-    rc = ktipc_send(channel, &response, response_len);
-    if ((size_t)rc != response_len) {
+    rc = ktipc_send(channel, &response, sizeof(response));
+    if ((size_t)rc != sizeof(response)) {
         TRACEF("%s: failed (%d) to send response\n", __func__, rc);
     }
 
@@ -197,7 +196,7 @@ const static struct ktipc_port_acl smc_service_port_acl = {
 const static struct ktipc_port smc_service_port = {
         .name = SMC_SERVICE_PORT,
         .uuid = &kernel_uuid,
-        .msg_max_size = sizeof(struct smc_msg),
+        .msg_max_size = sizeof(struct smc_response),
         .msg_queue_len = 1,
         .acl = &smc_service_port_acl,
         .priv = NULL,
