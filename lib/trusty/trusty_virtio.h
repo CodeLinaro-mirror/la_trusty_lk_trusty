@@ -90,12 +90,12 @@ status_t virtio_stop(ext_mem_client_id_t client_id,
 /*
  *  Reset virtio device with specified device id
  */
-status_t virtio_device_reset(uint devid);
+status_t virtio_device_reset(ext_mem_client_id_t client_id, uint devid);
 
 /*
  *  Kick vq for specified device
  */
-status_t virtio_kick_vq(uint devid, uint vqid);
+status_t virtio_kick_vq(ext_mem_client_id_t client_id, uint devid, uint vqid);
 
 struct trusty_virtio_bus_notifier {
     struct list_node node;

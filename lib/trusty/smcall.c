@@ -136,11 +136,11 @@ static long trusty_sm_stdcall(struct smc32_args* args) {
         break;
 
     case SMC_SC_VDEV_RESET:
-        res = virtio_device_reset(args->params[0]);
+        res = virtio_device_reset(args->client_id, args->params[0]);
         break;
 
     case SMC_SC_VDEV_KICK_VQ:
-        res = virtio_kick_vq(args->params[0], args->params[1]);
+        res = virtio_kick_vq(args->client_id, args->params[0], args->params[1]);
         break;
 
     case SMC_SC_CREATE_QL_TIPC_DEV:
@@ -183,7 +183,7 @@ static long trusty_sm_nopcall(struct smc32_args* args) {
 
     switch (args->params[0]) {
     case SMC_NC_VDEV_KICK_VQ:
-        res = virtio_kick_vq(args->params[1], args->params[2]);
+        res = virtio_kick_vq(args->client_id, args->params[1], args->params[2]);
         break;
 
     default:

@@ -31,9 +31,13 @@
 
 #include <arch/arch_ops.h>
 #include <inttypes.h>
+#include <kernel/event.h>
 #include <kernel/mutex.h>
+#include <kernel/spinlock.h>
 #include <kernel/vm.h>
+#include <lib/binary_search_tree.h>
 #include <lk/init.h>
+#include <lk/reflist.h>
 
 #include <remoteproc/remoteproc.h>
 #include "trusty_virtio.h"
@@ -59,15 +63,206 @@ struct trusty_virtio_bus {
     size_t descr_size;
     volatile int state;
     struct list_node vdev_list;
+    struct bst_node node;
+    ext_mem_client_id_t client_id;
+    struct obj refobj;
+    /*
+     * This is a reference to refobj in the same virtio bus and gets deleted
+     * after the first VIRTIO_STOP or a failed GET_DESCR SMC. It's needed to
+     * ensure that refobj has at least one reference even if there are no
+     * pending virtio SMCs and should only be deleted when a VM exits. After
+     * it's deleted, no further SMCs can get references to the bus.
+     */
+    struct obj_ref tree_node_ref;
+    /*
+     * The last reference to the bus may get dropped from an interrupt-free
+     * context which can't free the bus so this event is used to signal that the
+     * bus may be freed.
+     */
+    event_t free_bus_event;
 };
 
-static struct trusty_virtio_bus _virtio_bus = {
-        .vdev_cnt = 0,
-        .descr_size = 0,
-        .next_dev_id = 0,
-        .state = VIRTIO_BUS_STATE_UNINITIALIZED,
-        .vdev_list = LIST_INITIAL_VALUE(_virtio_bus.vdev_list),
-};
+static spin_lock_t virtio_buses_tree_lock = SPIN_LOCK_INITIAL_VALUE;
+static struct bst_root virtio_buses_tree = BST_ROOT_INITIAL_VALUE;
+
+static int compare_client_ids(struct bst_node* a, struct bst_node* b) {
+    DEBUG_ASSERT(a);
+    DEBUG_ASSERT(b);
+    struct trusty_virtio_bus* bus_a =
+            containerof(a, struct trusty_virtio_bus, node);
+    struct trusty_virtio_bus* bus_b =
+            containerof(b, struct trusty_virtio_bus, node);
+    ext_mem_client_id_t id_a = bus_a->client_id;
+    ext_mem_client_id_t id_b = bus_b->client_id;
+    if (id_a < id_b) {
+        return 1;
+    } else if (id_a > id_b) {
+        return -1;
+    } else {
+        return 0;
+    }
+}
+
+static void signal_client_bus_free(struct obj* obj) {
+    struct trusty_virtio_bus* vb =
+            containerof_null_safe(obj, struct trusty_virtio_bus, refobj);
+    DEBUG_ASSERT(vb);
+    /*
+     * This function may be called with interrupts disabled, so signal that the
+     * bus may be freed instead of freeing it directly here.
+     */
+    event_signal(&vb->free_bus_event, false);
+}
+
+static void release_bus_ref_locked(struct trusty_virtio_bus* vb,
+                                   struct obj_ref* ref) {
+    DEBUG_ASSERT(vb);
+    DEBUG_ASSERT(ref);
+    obj_del_ref(&vb->refobj, ref, signal_client_bus_free);
+}
+
+static void release_bus_ref(struct trusty_virtio_bus* vb, struct obj_ref* ref) {
+    DEBUG_ASSERT(ref);
+    DEBUG_ASSERT(vb);
+    spin_lock_saved_state_t state;
+    spin_lock_irqsave(&virtio_buses_tree_lock, state);
+
+    release_bus_ref_locked(vb, ref);
+
+    spin_unlock_irqrestore(&virtio_buses_tree_lock, state);
+}
+
+static struct trusty_virtio_bus* alloc_new_bus(ext_mem_client_id_t client_id,
+                                               struct obj_ref* ref) {
+    DEBUG_ASSERT(ref);
+    struct trusty_virtio_bus* new_bus = (struct trusty_virtio_bus*)calloc(
+            1, sizeof(struct trusty_virtio_bus));
+    if (!new_bus) {
+        return NULL;
+    }
+    new_bus->state = VIRTIO_BUS_STATE_UNINITIALIZED;
+    new_bus->vdev_list =
+            (struct list_node)LIST_INITIAL_VALUE(new_bus->vdev_list);
+    new_bus->node = (struct bst_node)BST_NODE_INITIAL_VALUE;
+    new_bus->client_id = client_id;
+    obj_ref_init(&new_bus->tree_node_ref);
+    /*
+     * Initialize the refobj with the caller's reference and only add
+     * tree_node_ref after we've added the bus to the tree
+     */
+    obj_init(&new_bus->refobj, ref);
+    event_init(&new_bus->free_bus_event, 0, EVENT_FLAG_AUTOUNSIGNAL);
+    return new_bus;
+}
+
+static status_t create_new_bus(ext_mem_client_id_t client_id,
+                               struct trusty_virtio_bus** vb,
+                               struct obj_ref* ref) {
+    DEBUG_ASSERT(vb);
+    DEBUG_ASSERT(ref);
+    struct obj_ref tmp_ref = OBJ_REF_INITIAL_VALUE(tmp_ref);
+    struct trusty_virtio_bus* new_bus = alloc_new_bus(client_id, &tmp_ref);
+    if (!new_bus) {
+        LTRACEF("Could not allocate memory for virtio bus for client %" PRId64
+                "\n",
+                client_id);
+        return ERR_NO_MEMORY;
+    }
+    spin_lock_saved_state_t state;
+    spin_lock_irqsave(&virtio_buses_tree_lock, state);
+
+    bool inserted =
+            bst_insert(&virtio_buses_tree, &new_bus->node, compare_client_ids);
+
+    if (inserted) {
+        /* Add tree_node_ref if the bus was inserted */
+        obj_add_ref(&new_bus->refobj, &new_bus->tree_node_ref);
+        /* Transfer the local reference to the parameter */
+        obj_ref_transfer(ref, &tmp_ref);
+    } else {
+        /* If the bus was not inserted delete the caller's reference */
+        release_bus_ref_locked(new_bus, &tmp_ref);
+    }
+    spin_unlock_irqrestore(&virtio_buses_tree_lock, state);
+
+    if (!inserted) {
+        DEBUG_ASSERT(!obj_has_ref(&new_bus->refobj));
+        free(new_bus);
+        return ERR_ALREADY_EXISTS;
+    }
+    *vb = new_bus;
+    return NO_ERROR;
+}
+
+static struct trusty_virtio_bus* get_client_bus_locked(
+        ext_mem_client_id_t client_id) {
+    struct trusty_virtio_bus bus = {
+            .node = BST_NODE_INITIAL_VALUE,
+            .client_id = client_id,
+    };
+    struct bst_node* node =
+            bst_search(&virtio_buses_tree, &bus.node, compare_client_ids);
+    return containerof_null_safe(node, struct trusty_virtio_bus, node);
+}
+
+static struct trusty_virtio_bus* get_client_bus(ext_mem_client_id_t client_id,
+                                                struct obj_ref* ref) {
+    DEBUG_ASSERT(ref);
+    spin_lock_saved_state_t state;
+    spin_lock_irqsave(&virtio_buses_tree_lock, state);
+
+    struct trusty_virtio_bus* vb = get_client_bus_locked(client_id);
+    if (vb) {
+        obj_add_ref(&vb->refobj, ref);
+    }
+    spin_unlock_irqrestore(&virtio_buses_tree_lock, state);
+
+    return vb;
+}
+
+/*
+ * Frees the client bus if it's in the virtio tree and deletes a reference to
+ * the bus held by the caller.
+ */
+static void remove_client_bus(struct trusty_virtio_bus* vb,
+                              struct obj_ref* ref) {
+    DEBUG_ASSERT(vb);
+    DEBUG_ASSERT(ref);
+
+    spin_lock_saved_state_t state;
+    spin_lock_irqsave(&virtio_buses_tree_lock, state);
+    /*
+     * Check if the bus is still in the tree or if another call to
+     * remove_client_bus beat us
+     */
+    bool bus_in_tree = obj_ref_active(&vb->tree_node_ref);
+
+    if (bus_in_tree) {
+        /*
+         * Remove the bus from the virtio tree to prevent further calls to
+         * get_client_bus_locked from succeeding
+         */
+        bst_delete(&virtio_buses_tree, &vb->node);
+        release_bus_ref_locked(vb, &vb->tree_node_ref);
+    }
+    release_bus_ref_locked(vb, ref);
+    /*
+     * If there are other calls to remove_client_bus, we need to drop this lock
+     * before waiting on the free bus event because they may delete other
+     * references to the bus
+     */
+    spin_unlock_irqrestore(&virtio_buses_tree_lock, state);
+    if (bus_in_tree) {
+        /* Blocks until the last reference to the bus is dropped */
+        event_wait(&vb->free_bus_event);
+        /*
+         * Only the first call to remove_client_bus will find the bus in the
+         * tree and end up freeing the bus
+         */
+        DEBUG_ASSERT(!obj_has_ref(&vb->refobj));
+        free(vb);
+    }
+}
 
 static mutex_t virtio_bus_notifier_lock =
         MUTEX_INITIAL_VALUE(virtio_bus_notifier_lock);
@@ -160,8 +355,8 @@ status_t virtio_register_device(struct trusty_virtio_bus* vb, struct vdev* vd) {
 /*
  *
  */
-static void finalize_vdev_registry(void) {
-    struct trusty_virtio_bus* vb = &_virtio_bus;
+static void finalize_vdev_registry(struct trusty_virtio_bus* vb) {
+    DEBUG_ASSERT(vb);
 
     if (vb->state == VIRTIO_BUS_STATE_UNINITIALIZED) {
         struct vdev* vd;
@@ -191,25 +386,42 @@ ssize_t virtio_get_description(ext_mem_client_id_t client_id,
                                uint buf_mmu_flags) {
     status_t ret;
     struct vdev* vd;
-    struct trusty_virtio_bus* vb = &_virtio_bus;
+    struct trusty_virtio_bus* vb = NULL;
+    struct obj_ref tmp_ref = OBJ_REF_INITIAL_VALUE(tmp_ref);
 
     LTRACEF("descr_buf: %u bytes @ 0x%" PRIx64 "\n", buf_sz, buf_id);
 
+    ret = create_new_bus(client_id, &vb, &tmp_ref);
+    if (ret == ERR_ALREADY_EXISTS) {
+        LTRACEF("Client %" PRId64 " may only call the VIRTIO_GET_DESCR once\n",
+                client_id);
+        return ERR_NOT_ALLOWED;
+    } else if (ret != NO_ERROR) {
+        LTRACEF("Could not create virtio bus for client %" PRId64 "\n",
+                client_id);
+        return ret;
+    }
+
     /* on_create notifiers must only be called if virtio bus is uninitialized */
     if (vb->state == VIRTIO_BUS_STATE_UNINITIALIZED) {
-        on_create_virtio_bus(vb);
+        ret = on_create_virtio_bus(vb);
+        /* If on_create notifiers failed remove the new virtio bus */
+        if (ret != NO_ERROR) {
+            goto err_failed_on_create;
+        }
     }
     /*
      * finalize_vdev_registry in the first call to this function switches the
      * bus state to idle so it should never be uninitialized after this point
      */
-    finalize_vdev_registry();
+    finalize_vdev_registry(vb);
     ASSERT(vb->state != VIRTIO_BUS_STATE_UNINITIALIZED);
 
     if ((size_t)buf_sz < vb->descr_size) {
         LTRACEF("buffer (%zu bytes) is too small (%zu needed)\n",
                 (size_t)buf_sz, vb->descr_size);
-        return ERR_NOT_ENOUGH_BUFFER;
+        ret = ERR_NOT_ENOUGH_BUFFER;
+        goto err_buffer;
     }
 
     /* map in NS memory */
@@ -217,7 +429,7 @@ ssize_t virtio_get_description(ext_mem_client_id_t client_id,
     ret = map_descr(client_id, buf_id, &va, vb->descr_size, buf_mmu_flags);
     if (ret != NO_ERROR) {
         LTRACEF("failed (%d) to map in descriptor buffer\n", (int)ret);
-        return ret;
+        goto err_failed_map;
     }
     memset(va, 0, vb->descr_size);
 
@@ -241,7 +453,15 @@ ssize_t virtio_get_description(ext_mem_client_id_t client_id,
 
     unmap_descr(va, vb->descr_size);
 
+    release_bus_ref(vb, &tmp_ref);
+
     return vb->descr_size;
+
+err_failed_map:
+err_buffer:
+err_failed_on_create:
+    remove_client_bus(vb, &tmp_ref);
+    return ret;
 }
 
 /*
@@ -256,7 +476,12 @@ status_t virtio_start(ext_mem_client_id_t client_id,
     void* descr_va;
     void* ns_descr_va = NULL;
     struct vdev* vd;
-    struct trusty_virtio_bus* vb = &_virtio_bus;
+    struct obj_ref tmp_ref = OBJ_REF_INITIAL_VALUE(tmp_ref);
+    struct trusty_virtio_bus* vb = get_client_bus(client_id, &tmp_ref);
+    if (!vb) {
+        LTRACEF("Could not get virtio bus for client %" PRId64 "\n", client_id);
+        return ERR_BAD_STATE;
+    }
 
     LTRACEF("%u bytes @ 0x%" PRIx64 "\n", descr_sz, ns_descr_id);
 
@@ -264,7 +489,8 @@ status_t virtio_start(ext_mem_client_id_t client_id,
         if (client_id != vd->client_id) {
             LTRACEF("mismatched client id 0x%" PRIx64 " != 0x%" PRIx64 "\n",
                     client_id, vd->client_id);
-            return ERR_INVALID_ARGS;
+            ret = ERR_INVALID_ARGS;
+            goto err_invalid_args;
         }
     }
 
@@ -274,7 +500,8 @@ status_t virtio_start(ext_mem_client_id_t client_id,
     if (oldstate != VIRTIO_BUS_STATE_IDLE) {
         /* bus should be in initializing state */
         LTRACEF("unexpected state state (%d)\n", oldstate);
-        return ERR_BAD_STATE;
+        ret = ERR_BAD_STATE;
+        goto err_bad_state;
     }
 
     if ((size_t)descr_sz != vb->descr_size) {
@@ -311,6 +538,7 @@ status_t virtio_start(ext_mem_client_id_t client_id,
     free(descr_va);
 
     vb->state = VIRTIO_BUS_STATE_ACTIVE;
+    release_bus_ref(vb, &tmp_ref);
 
     return NO_ERROR;
 
@@ -319,6 +547,9 @@ err_map_in:
 err_alloc_descr:
 err_bad_params:
     vb->state = oldstate;
+err_bad_state:
+err_invalid_args:
+    release_bus_ref(vb, &tmp_ref);
     return ret;
 }
 
@@ -326,9 +557,15 @@ status_t virtio_stop(ext_mem_client_id_t client_id,
                      ext_mem_obj_id_t descr_id,
                      ns_size_t descr_sz,
                      uint descr_mmu_flags) {
+    status_t ret;
     int oldstate;
     struct vdev* vd;
-    struct trusty_virtio_bus* vb = &_virtio_bus;
+    struct obj_ref tmp_ref = OBJ_REF_INITIAL_VALUE(tmp_ref);
+    struct trusty_virtio_bus* vb = get_client_bus(client_id, &tmp_ref);
+    if (!vb) {
+        LTRACEF("Could not get virtio bus for client %" PRId64 "\n", client_id);
+        return ERR_BAD_STATE;
+    }
 
     LTRACEF("%u bytes @ 0x%" PRIx64 "\n", descr_sz, descr_id);
 
@@ -336,15 +573,18 @@ status_t virtio_stop(ext_mem_client_id_t client_id,
         if (client_id != vd->client_id) {
             LTRACEF("mismatched client id 0x%" PRIx64 " != 0x%" PRIx64 "\n",
                     client_id, vd->client_id);
-            return ERR_INVALID_ARGS;
+            ret = ERR_INVALID_ARGS;
+            goto err_invalid_args;
         }
     }
 
     oldstate = atomic_cmpxchg(&vb->state, VIRTIO_BUS_STATE_ACTIVE,
                               VIRTIO_BUS_STATE_DEACTIVATING);
 
-    if (oldstate != VIRTIO_BUS_STATE_ACTIVE)
-        return ERR_BAD_STATE;
+    if (oldstate != VIRTIO_BUS_STATE_ACTIVE) {
+        ret = ERR_BAD_STATE;
+        goto err_bad_state;
+    }
 
     /* reset all devices */
     list_for_every_entry(&vb->vdev_list, vd, struct vdev, node) {
@@ -352,22 +592,39 @@ status_t virtio_stop(ext_mem_client_id_t client_id,
     }
 
     vb->state = VIRTIO_BUS_STATE_IDLE;
+    remove_client_bus(vb, &tmp_ref);
 
     return NO_ERROR;
+
+err_bad_state:
+    /* Remove the bus even if it was not in the active state */
+    remove_client_bus(vb, &tmp_ref);
+    return ret;
+
+err_invalid_args:
+    release_bus_ref(vb, &tmp_ref);
+    return ret;
 }
 
 /*
  *  Reset virtio device with specified device id
  */
-status_t virtio_device_reset(uint devid) {
+status_t virtio_device_reset(ext_mem_client_id_t client_id, uint devid) {
     struct vdev* vd;
     status_t ret = ERR_NOT_FOUND;
-    struct trusty_virtio_bus* vb = &_virtio_bus;
+    struct obj_ref tmp_ref = OBJ_REF_INITIAL_VALUE(tmp_ref);
+    struct trusty_virtio_bus* vb = get_client_bus(client_id, &tmp_ref);
+    if (!vb) {
+        LTRACEF("Could not get virtio bus for client %" PRId64 "\n", client_id);
+        return ERR_BAD_STATE;
+    }
 
     LTRACEF("dev=%d\n", devid);
 
-    if (vb->state != VIRTIO_BUS_STATE_ACTIVE)
-        return ERR_BAD_STATE;
+    if (vb->state != VIRTIO_BUS_STATE_ACTIVE) {
+        ret = ERR_BAD_STATE;
+        goto err_bad_state;
+    }
 
     list_for_every_entry(&vb->vdev_list, vd, struct vdev, node) {
         if (vd->devid == devid) {
@@ -375,23 +632,32 @@ status_t virtio_device_reset(uint devid) {
             break;
         }
     }
+err_bad_state:
+    release_bus_ref(vb, &tmp_ref);
     return ret;
 }
 
 /*
  *  Kick vq for virtio device with specified device id
  */
-status_t virtio_kick_vq(uint devid, uint vqid) {
+status_t virtio_kick_vq(ext_mem_client_id_t client_id, uint devid, uint vqid) {
     struct vdev* vd;
     status_t ret = ERR_NOT_FOUND;
-    struct trusty_virtio_bus* vb = &_virtio_bus;
+    struct obj_ref tmp_ref = OBJ_REF_INITIAL_VALUE(tmp_ref);
+    struct trusty_virtio_bus* vb = get_client_bus(client_id, &tmp_ref);
+    if (!vb) {
+        LTRACEF("Could not get virtio bus for client %" PRId64 "\n", client_id);
+        return ERR_BAD_STATE;
+    }
 
 #if WITH_CHATTY_LTRACE
     LTRACEF("dev=%d\n", devid);
 #endif
 
-    if (vb->state != VIRTIO_BUS_STATE_ACTIVE)
-        return ERR_BAD_STATE;
+    if (vb->state != VIRTIO_BUS_STATE_ACTIVE) {
+        ret = ERR_BAD_STATE;
+        goto err_bad_state;
+    }
 
     list_for_every_entry(&vb->vdev_list, vd, struct vdev, node) {
         if (vd->devid == devid) {
@@ -399,5 +665,7 @@ status_t virtio_kick_vq(uint devid, uint vqid) {
             break;
         }
     }
+err_bad_state:
+    release_bus_ref(vb, &tmp_ref);
     return ret;
 }
