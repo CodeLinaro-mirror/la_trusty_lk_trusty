@@ -41,6 +41,7 @@ MODULE_SRCS += \
 MODULE_DEPS += \
 	trusty/kernel/lib/extmem \
 	trusty/kernel/lib/version \
+	trusty/kernel/lib/smc \
 
 include $(LOCAL_DIR)/arch/$(ARCH)/rules.mk
 
