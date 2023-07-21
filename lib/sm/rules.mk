@@ -39,6 +39,7 @@ MODULE_SRCS += \
         $(LOCAL_DIR)/trusty_sched_share.c \
 
 MODULE_DEPS += \
+	trusty/kernel/lib/arm_ffa \
 	trusty/kernel/lib/extmem \
 	trusty/kernel/lib/version \
 	trusty/kernel/lib/smc \
