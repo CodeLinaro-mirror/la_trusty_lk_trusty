@@ -24,14 +24,14 @@
 #include <asm.h>
 #include <arch/asm_macros.h>
 
-FUNCTION(smc8)
+.macro smc8_hvc8, instr
     /*
      * Save x8 (return value ptr) and lr. The SMC calling convention says el3
      * does not need to preserve x8. The normal ABI does not require either x8
      * or lr to be preserved.
      */
     push    x8, lr
-    smc     #0
+    \instr  #0
     pop     x8, lr
 
     /* Copy 8-register smc return value to struct smc_ret8 return value */
@@ -41,3 +41,10 @@ FUNCTION(smc8)
     stp     x6, x7, [x8], #16
 
     ret
+.endm
+
+FUNCTION(smc8)
+    smc8_hvc8 smc
+
+FUNCTION(hvc8)
+    smc8_hvc8 hvc
