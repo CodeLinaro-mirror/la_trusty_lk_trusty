@@ -347,15 +347,17 @@ TRUSTY_LOADABLE_TEST_APPS := $(LOADABLE_APP_LIST)
 
 ifneq ($(strip $(TRUSTY_LOADABLE_TEST_APPS)),)
 
-TEST_PACKAGE_ZIP := $(BUILDDIR)/trusty_test_package.zip
+TEST_PACKAGE_ZIP ?= $(BUILDDIR)/trusty_test_package.zip
+TEST_PACKAGE_ZIP_ARGS ?= -q -u -r
 
 $(TEST_PACKAGE_ZIP): BUILDDIR := $(BUILDDIR)
+$(TEST_PACKAGE_ZIP_ARGS): TEST_PACKAGE_ZIP_ARGS := $(TEST_PACKAGE_ZIP_ARGS)
 $(TEST_PACKAGE_ZIP): $(TRUSTY_LOADABLE_TEST_APPS)
 	@$(MKDIR)
 	@echo Creating Trusty test archive package
 	@echo "$^"
 	$(NOECHO)rm -f $@
-	$(NOECHO)(cd $(BUILDDIR) && zip -q -u -r $@ $(subst $(BUILDDIR)/,,$^))
+	$(NOECHO)(cd $(BUILDDIR) && zip $(TEST_PACKAGE_ZIP_ARGS)  $@ $(subst $(BUILDDIR)/,,$^))
 
 EXTRA_BUILDDEPS += $(TEST_PACKAGE_ZIP)
 
