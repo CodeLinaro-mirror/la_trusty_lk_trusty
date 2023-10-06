@@ -30,6 +30,7 @@
 # HOST_LIBS : list of host-provided libraries to link against
 # HOST_DEPS : list of libraries to build and link against. Recursive
 #             dependencies are not supported.
+# HOST_COVERAGE_ENABLED : true/false enable LLVM Source-based code coverage
 
 # Validate arguments.
 ifeq ($(HOST_TOOL_NAME), )
@@ -64,6 +65,18 @@ HOST_LIBCXX_LDFLAGS :=
 endif
 
 HOST_INCLUDE_DIRS += $(GLOBAL_UAPI_INCLUDES) $(GLOBAL_SHARED_INCLUDES) $(GLOBAL_USER_INCLUDES)
+
+# Enable LLVM Source-based Code Coverage
+# https://clang.llvm.org/docs/SourceBasedCodeCoverage.html
+ifeq (true,$(call TOBOOL,$(HOST_COVERAGE_ENABLED)))
+HOST_FLAGS += \
+	-fprofile-instr-generate=$(HOST_TOOL_NAME).profraw \
+	-fcoverage-mapping
+
+HOST_LDFLAGS += \
+	-fprofile-instr-generate=$(HOST_TOOL_NAME).profraw \
+	-fcoverage-mapping
+endif
 
 # Compile tool library dependencies
 HOST_LIB_ARCHIVES :=
