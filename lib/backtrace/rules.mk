@@ -34,6 +34,7 @@ ifeq (true,$(call TOBOOL,$(LIB_BACKTRACE_ENABLE)))
 MODULE := $(LOCAL_DIR)
 
 MODULE_DEPS := \
+	trusty/kernel/lib/libc-ext \
 	trusty/kernel/lib/trusty \
 
 MODULE_SRCS := \
