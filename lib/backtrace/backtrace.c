@@ -27,6 +27,7 @@
 #include <lib/backtrace/backtrace.h>
 #include <lib/backtrace/symbolize.h>
 #include <lib/trusty/trusty_app.h>
+#include <trusty/uuid.h>
 
 /*
  * Traces on release builds look like this for:
@@ -86,11 +87,9 @@ static bool is_on_kernel_stack(struct thread* thread, uintptr_t addr);
 static void print_stack_address(struct thread* thread, uintptr_t addr) {
 #if TEST_BUILD
     /*
-     * For security reasons, never print absolute addresses in
-     * release builds
+     * For security, never print absolute addresses in release builds.
      */
-    printf("0x%" PRI0xPTR, addr);
-    return;
+    printf("0x%" PRI0xPTR " ", addr);
 #endif
 
     if (is_on_user_stack(thread, addr)) {
@@ -331,7 +330,9 @@ void dump_thread_backtrace(struct thread* thread) {
     printf("\nBacktrace for thread: %s\n", thread->name);
     struct trusty_app *app = current_trusty_app();
     if (app) {
-        printf("(app: %s)\n", app->props.app_name);
+        char uuid_str[UUID_STR_SIZE];
+        uuid_to_str(&app->props.uuid, uuid_str);
+        printf("(app: %s uuid: %s)\n", app->props.app_name, uuid_str);
     }
 
     dump_backtrace_etc(thread, &frame);
