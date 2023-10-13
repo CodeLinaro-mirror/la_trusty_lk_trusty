@@ -21,6 +21,12 @@
  * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
+/*
+ * This module registers smc handlers that are called by tests running in the
+ * client os. This api is currently only available if lib/sm is enabled.
+ */
+#if WITH_LIB_SM
+
 #include <arch/arch_ops.h>
 #include <arch/ops.h>
 #include <err.h>
@@ -196,3 +202,5 @@ static void stdcalltest_init(uint level) {
     }
 }
 LK_INIT_HOOK(stdcalltest, stdcalltest_init, LK_INIT_LEVEL_APPS);
+
+#endif
