@@ -32,6 +32,11 @@
 /* Extended loop count for faster functions */
 #define EXTRA_LOOPS 10000000u
 
+#define PACKBENCH_STR_REP2(s) s s
+#define PACKBENCH_STR_REP4(s) PACKBENCH_STR_REP2(s) PACKBENCH_STR_REP2(s)
+#define PACKBENCH_STR_REP8(s) PACKBENCH_STR_REP4(s) PACKBENCH_STR_REP4(s)
+#define PACKBENCH_STR_REP16(s) PACKBENCH_STR_REP8(s) PACKBENCH_STR_REP8(s)
+
 BENCH_SETUP(pac) {
     return NO_ERROR;
 }
@@ -203,17 +208,9 @@ BENCH(pac, add, RUNS) {
     uint64_t val = 0;
 
     for (uint64_t i = 0; i < EXTRA_LOOPS; i++) {
-        __asm__ volatile(
-                "ADD %0, %0, %1\n\tADD %0, %0, %1\n\t"
-                "ADD %0, %0, %1\n\tADD %0, %0, %1\n\t"
-                "ADD %0, %0, %1\n\tADD %0, %0, %1\n\t"
-                "ADD %0, %0, %1\n\tADD %0, %0, %1\n\t"
-                "ADD %0, %0, %1\n\tADD %0, %0, %1\n\t"
-                "ADD %0, %0, %1\n\tADD %0, %0, %1\n\t"
-                "ADD %0, %0, %1\n\tADD %0, %0, %1\n\t"
-                "ADD %0, %0, %1\n\tADD %0, %0, %1\n\t"
-                : "+r"(val)
-                : "r"(i));
+        __asm__ volatile(PACKBENCH_STR_REP16(PACBENCH_ADD_INSTR)
+                         : "+r"(val)
+                         : "r"(i));
     }
 
     return NO_ERROR;
@@ -236,15 +233,7 @@ BENCH_RESULT(pac, add, instructions) {
  */
 BENCH(pac, nop, RUNS) {
     for (uint64_t i = 0; i < EXTRA_LOOPS; i++) {
-        __asm__ volatile(
-                "NOP\n\tNOP\n\t"
-                "NOP\n\tNOP\n\t"
-                "NOP\n\tNOP\n\t"
-                "NOP\n\tNOP\n\t"
-                "NOP\n\tNOP\n\t"
-                "NOP\n\tNOP\n\t"
-                "NOP\n\tNOP\n\t"
-                "NOP\n\tNOP\n\t");
+        __asm__ volatile(PACKBENCH_STR_REP16(PACBENCH_NOP_INSTR));
     }
 
     return NO_ERROR;
