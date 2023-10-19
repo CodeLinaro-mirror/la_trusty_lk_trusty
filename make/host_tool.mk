@@ -30,6 +30,7 @@
 # HOST_LIBS : list of host-provided libraries to link against
 # HOST_DEPS : list of libraries to build and link against. Recursive
 #             dependencies are not supported.
+# HOST_SRCDEPS : extra source dependencies
 # HOST_COVERAGE_ENABLED : true/false enable LLVM Source-based code coverage
 
 # Validate arguments.
@@ -89,6 +90,7 @@ GENERIC_OBJ_DIR := $(BUILDDIR)/host_tools/obj/$(HOST_TOOL_NAME)
 GENERIC_FLAGS := $(addprefix -I, $(HOST_INCLUDE_DIRS)) $(HOST_FLAGS) -O1 -g -Wall -Wextra -Wno-unused-parameter -Werror $(HOST_SANITIZER_FLAGS)
 GENERIC_CFLAGS := -std=c11 -D_POSIX_C_SOURCE=200809 -Wno-missing-field-initializers
 GENERIC_CPPFLAGS := -std=c++17 $(HOST_LIBCXX_CPPFLAGS)
+GENERIC_SRCDEPS := $(HOST_SRCDEPS)
 include make/generic_compile.mk
 
 # Link
@@ -110,6 +112,7 @@ HOST_FLAGS :=
 HOST_LDFLAGS :=
 HOST_LIBS :=
 HOST_DEPS :=
+HOST_SRCDEPS :=
 # Cleanup internal
 HOST_CC :=
 HOST_SANITIZER_FLAGS :=

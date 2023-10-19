@@ -28,6 +28,7 @@
 # GENERIC_FLAGS : list of flags for the compiler
 # GENERIC_CFLAGS : list of flags for the compiler, when compiling C files.
 # GENERIC_CPPFLAGS : list of flags for the compiler, when compiling C++ files.
+# GENERIC_SRCDEPS : extra source dependencies
 
 # Validate arguments.
 ifeq ($(GENERIC_CC), )
@@ -64,22 +65,22 @@ $(GENERIC_OBJS): CFLAGS := $(GENERIC_CFLAGS)
 $(GENERIC_OBJS): CPPFLAGS := $(GENERIC_CPPFLAGS)
 $(GENERIC_OBJS): ASMFLAGS := $(GENERIC_ASMFLAGS)
 
-$(GENERIC_C_OBJS): $(GENERIC_OBJ_DIR)/%.o: %.c
+$(GENERIC_C_OBJS): $(GENERIC_OBJ_DIR)/%.o: %.c $(GENERIC_SRCDEPS)
 	@echo building $@
 	@$(MKDIR)
 	$(NOECHO)$(CC) $(FLAGS) $(CFLAGS) -c $< -MMD -o $@
 
-$(GENERIC_CC_OBJS): $(GENERIC_OBJ_DIR)/%.o: %.cc
+$(GENERIC_CC_OBJS): $(GENERIC_OBJ_DIR)/%.o: %.cc $(GENERIC_SRCDEPS)
 	@echo building $@
 	@$(MKDIR)
 	$(NOECHO)$(CC) $(FLAGS) $(CPPFLAGS) -c $< -MMD -o $@
 
-$(GENERIC_CPP_OBJS): $(GENERIC_OBJ_DIR)/%.o: %.cpp
+$(GENERIC_CPP_OBJS): $(GENERIC_OBJ_DIR)/%.o: %.cpp $(GENERIC_SRCDEPS)
 	@echo building $@
 	@$(MKDIR)
 	$(NOECHO)$(CC) $(FLAGS) $(CPPFLAGS) -c $< -MMD -o $@
 
-$(GENERIC_ASM_OBJS): $(GENERIC_OBJ_DIR)/%.o: %.S
+$(GENERIC_ASM_OBJS): $(GENERIC_OBJ_DIR)/%.o: %.S $(GENERIC_SRCDEPS)
 	@echo building $@
 	@$(MKDIR)
 	$(NOECHO)$(CC) $(FLAGS) $(ASMFLAGS) -c $< -MMD -o $@
@@ -92,6 +93,7 @@ GENERIC_FLAGS :=
 GENERIC_CFLAGS :=
 GENERIC_CPPFLAGS :=
 GENERIC_ASMFLAGS :=
+GENERIC_SRCDEPS :=
 # Cleanup internal
 GENERIC_C_SRCS :=
 GENERIC_C_OBJS :=
