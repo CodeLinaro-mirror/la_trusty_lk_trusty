@@ -92,7 +92,7 @@ FUNCTION(mmutest_arch_store_uint32)
 
 	set_fault_handler	.Lmmutest_setup_fault
 	ldr	w3, [x0]
-	neg	w3, w3
+	mvn	w3, w3
 
 	set_fault_handler	.Lmmutest_fault
 	str	w3, [x0]
@@ -104,7 +104,7 @@ FUNCTION(mmutest_arch_store_uint32)
 .Lmmutest_arch_store_uint32_user:
 	set_fault_handler	.Lmmutest_setup_fault
 	ldtr	w3, [x0]
-	neg	w3, w3
+	mvn	w3, w3
 
 	set_fault_handler	.Lmmutest_fault
 	sttr	w3, [x0]
