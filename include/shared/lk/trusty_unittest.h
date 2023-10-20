@@ -96,6 +96,7 @@ __BEGIN_CDECLS
 /**
  * struct test_context - struct representing the state of a test run.
  * @tests_total:    Number of conditions checked
+ * @tests_skipped:  Number of tests skipped
  * @tests_disabled: Number of disabled tests skipped
  * @tests_failed:   Number of conditions failed
  * @inst_name:      Name of the current parameter instantiation
@@ -104,10 +105,12 @@ __BEGIN_CDECLS
  * @test_name:      Name of current test case
  * @test_param:     The current test parameter
  * @all_ok:         State of current test case
+ * @skipped:        Current test was skipped.
  * @hard_fail:      Type of test failure (when @all_ok is false)
  */
 struct test_context {
     unsigned int tests_total;
+    unsigned int tests_skipped;
     unsigned int tests_disabled;
     unsigned int tests_failed;
     const char* inst_name;
@@ -116,6 +119,7 @@ struct test_context {
     const char* test_name;
     const void* test_param;
     bool all_ok;
+    bool skipped;
     bool hard_fail;
 };
 
@@ -216,12 +220,15 @@ static inline void TEST_BEGIN_FUNC(const char* suite_name,
     _test_context.test_name = test_name;
     _test_context.all_ok = true;
     _test_context.hard_fail = false;
+    _test_context.skipped = false;
     _test_context.tests_total++;
     trusty_unittest_print_status("RUN     ");
 }
 
 static inline void TEST_END_FUNC(void) {
-    if (_test_context.all_ok) {
+    if (_test_context.skipped) {
+        trusty_unittest_print_status(" SKIPPED");
+    } else if (_test_context.all_ok) {
         trusty_unittest_print_status("      OK");
     } else {
         trusty_unittest_print_status(" FAILED ");
@@ -248,7 +255,7 @@ static inline void TEST_END_FUNC(void) {
         TEST_BEGIN_FUNC(STRINGIFY(suite_name), STRINGIFY(test_name));        \
         {                                                                    \
             pre;                                                             \
-            if (!_test_context.hard_fail) {                                  \
+            if (!_test_context.hard_fail && !_test_context.skipped) {        \
                 suite_name##_##test_name##_inner arg;                        \
             }                                                                \
             post;                                                            \
@@ -594,6 +601,10 @@ static inline bool RUN_ALL_SUITE_TESTS(const char* suite) {
                 "[  PASSED  ] %d tests.\n",
                 _test_context.tests_total - _test_context.tests_failed);
     }
+    if (_test_context.tests_skipped) {
+        trusty_unittest_printf("[  SKIPPED ] %d tests.\n",
+                               _test_context.tests_skipped);
+    }
     if (_test_context.tests_disabled) {
         trusty_unittest_printf("[ DISABLED ] %d tests.\n",
                                _test_context.tests_disabled);
@@ -608,6 +619,23 @@ static inline bool RUN_ALL_SUITE_TESTS(const char* suite) {
 static inline bool RUN_ALL_TESTS(void) {
     return RUN_ALL_SUITE_TESTS(NULL);
 }
+
+/**
+ * GTEST_SKIP() - Skip current test
+ *
+ * This will skip the current test without triggering a failure. It will use
+ * same test_abort label as the ASSERT_... macros. Calling this after a test has
+ * failed or calling ASSERT_.../EXPECT_... macros after GTEST_SKIP has jumped
+ * to test_abort is not supported.
+ */
+#define GTEST_SKIP()                       \
+    {                                      \
+        if (!_test_context.skipped) {      \
+            _test_context.skipped = true;  \
+            _test_context.tests_skipped++; \
+        }                                  \
+        goto test_abort;                   \
+    }
 
 #define ASSERT_EXPECT_TEST(op, op_pre, op_sep, op_args, is_hard_fail,        \
                            fail_action, vals_type, vals_format_placeholder,  \
