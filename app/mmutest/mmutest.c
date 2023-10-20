@@ -778,6 +778,9 @@ TEST(mmutest, ns_conflict) {
      */
     ret = vmm_alloc(aspace, "ns_conflict_ns", PAGE_SIZE, &ptr_ns,
                     PAGE_SIZE_SHIFT + 2, 0, ARCH_MMU_FLAG_NS);
+    if (ret == ERR_NOT_SUPPORTED) {
+        GTEST_SKIP();
+    }
     EXPECT_EQ(NO_ERROR, ret);
 
     ret = arch_mmu_query(&aspace->arch_aspace, (vaddr_t)ptr_ns, NULL,
