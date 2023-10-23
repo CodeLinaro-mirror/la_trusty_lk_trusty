@@ -83,6 +83,7 @@ GLOBAL_INCLUDES += \
 	$(LOCAL_DIR)/include \
 
 MODULE_DEPS += \
+	lib/binary_search_tree \
 	lib/syscall \
 	trusty/kernel/lib/app_manifest \
 	trusty/kernel/lib/backtrace \
