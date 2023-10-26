@@ -347,7 +347,7 @@ static int dev_connect(struct ql_tipc_dev* dev,
     if (ns_payload_len <= sizeof(req.hdr))
         return set_status(dev, opcode, ERR_INVALID_ARGS, 0);
 
-    if (ns_payload_len >= sizeof(req))
+    if (ns_payload_len - sizeof(req.hdr) >= sizeof(req.body))
         return set_status(dev, opcode, ERR_INVALID_ARGS, 0);
 
     /* copy out and zero terminate */
