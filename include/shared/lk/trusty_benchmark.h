@@ -272,13 +272,35 @@ static inline size_t bench_get_param_idx(void) {
 }
 
 /**
- * PARAM_TEST_NODES -    Create the unparameterized test node lists for BENCH
- * @suite_name:         Identifier of the current suite.
- * @bench_name:         Unique identifier of the Bench in the suite.
- * @params:             identifier of the param Array for parametric benches or
- *                      "non_parametric" for simple ones.
+ * PARAM_TEST_NODES_SIMPLE -    Create the unparameterized test node lists for
+ *                              BENCH
+ * @suite_name:                 Identifier of the current suite.
+ * @bench_name:                 Unique identifier of the Bench in the suite.
  */
-#define PARAM_TEST_NODES(suite_name, bench_name, params)                  \
+#define PARAM_TEST_NODES_SIMPLE(suite_name, bench_name)                        \
+    static struct test_list_node suite_name##_##bench_name##_bench_##_node = { \
+            .node = LIST_INITIAL_CLEARED_VALUE,                                \
+            .suite = STRINGIFY(suite_name_),                                   \
+            .name = STRINGIFY(bench_name_),                                    \
+            .func = suite_name##_##bench_name##_bench_,                        \
+            .needs_param = 0,                                                  \
+    };                                                                         \
+                                                                               \
+    __attribute__((constructor)) void                                          \
+            suite_name##_##bench_name##_bench_##_add(void) {                   \
+        list_add_tail(&_test_list,                                             \
+                      &suite_name##_##bench_name##_bench_##_node.node);        \
+    }
+
+/**
+ * PARAM_TEST_NODES_PARAMETRIC -    Create the unparameterized test node lists
+ *                                  for BENCH
+ * @suite_name:                     Identifier of the current suite.
+ * @bench_name:                     Unique identifier of the Bench in the suite.
+ * @params:                         identifier of the param Array for parametric
+ * benches
+ */
+#define PARAM_TEST_NODES_PARAMETRIC(suite_name, bench_name, params)       \
     static struct test_list_node                                          \
             suite_name##_##bench_name##_bench_##params##_node = {         \
                     .node = LIST_INITIAL_CLEARED_VALUE,                   \
@@ -540,18 +562,18 @@ static inline int get_extended_test_name(const char* test_name_in,
  * @nb_runs:            The number of execution of its body.
  */
 #define BENCH_SIMPLE(suite_name, bench_name, nb_runs)                    \
-    static int suite_name##_##bench_name##_inner_non_parametric(void);   \
-    static void suite_name##_##bench_name##_bench_non_parametric(void);  \
+    static int suite_name##_##bench_name##_inner_(void);                 \
+    static void suite_name##_##bench_name##_bench_(void);                \
     static struct list_node suite_name##_##bench_name##_metric_list =    \
             LIST_INITIAL_VALUE(suite_name##_##bench_name##_metric_list); \
-    static void suite_name##_##bench_name##_bench_non_parametric(void) { \
+    static void suite_name##_##bench_name##_bench_(void) {               \
         bench_state.cur_param_idx = 0;                                   \
-        BENCH_CORE(suite_name, bench_name, nb_runs, 1, non_parametric,   \
+        BENCH_CORE(suite_name, bench_name, nb_runs, 1, ,                 \
                    suite_name##_##bench_name##_metric_list);             \
     }                                                                    \
                                                                          \
-    PARAM_TEST_NODES(suite_name, bench_name, non_parametric)             \
-    static int suite_name##_##bench_name##_inner_non_parametric(void)
+    PARAM_TEST_NODES(suite_name, bench_name)                             \
+    static int suite_name##_##bench_name##_inner_(void)
 
 /*
  * A few helper macros for static dispatch of BENCH
@@ -585,5 +607,14 @@ static inline int get_extended_test_name(const char* test_name_in,
  *                          parameters in the parameter Array
  */
 #define BENCH(...) CAT(BENCH_, EVAL(NB_ARGS(__VA_ARGS__)))(__VA_ARGS__)
+
+/*
+ * PARAM_TEST_NODES - Routing the PARAM_TEST_NODES macros depending on its
+ * number of parameters.
+ */
+#define PARAM_TEST_NODES_2 PARAM_TEST_NODES_SIMPLE
+#define PARAM_TEST_NODES_3 PARAM_TEST_NODES_PARAMETRIC
+#define PARAM_TEST_NODES(...) \
+    CAT(PARAM_TEST_NODES_, EVAL(NB_ARGS(__VA_ARGS__)))(__VA_ARGS__)
 
 __END_CDECLS
