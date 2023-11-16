@@ -298,7 +298,10 @@ static inline void trusty_bench_print_stat(struct list_node* metric_list,
                                   true);
     list_for_every_entry(metric_list, entry, struct bench_metric_list_node,
                          node) {
-        if (idx == BENCH_AGGREGATE_COLD) {
+        if (entry->metric.cnt == 0) {
+            trusty_bench_center_print(trusty_bench_max_metric_digit_width, "-");
+            trusty_unittest_printf("|");
+        } else if (idx == BENCH_AGGREGATE_COLD) {
             trusty_bench_print_col_stat(entry->col_sz, entry->metric.cold,
                                         entry->name);
         } else {
@@ -330,8 +333,9 @@ static inline void trusty_bench_print_horizontal_metric_list(
         trusty_bench_print_params(metric_list);
         trusty_bench_print_border(trusty_bench_table_total_width);
     }
-    trusty_bench_print_stat(metric_list, BENCH_AGGREGATE_AVG, "avg");
+
     trusty_bench_print_stat(metric_list, BENCH_AGGREGATE_MIN, "min");
+    trusty_bench_print_stat(metric_list, BENCH_AGGREGATE_AVG, "avg");
     trusty_bench_print_stat(metric_list, BENCH_AGGREGATE_MAX, "max");
     trusty_bench_print_stat(metric_list, BENCH_AGGREGATE_COLD, "cold");
 
@@ -371,9 +375,9 @@ static inline void trusty_bench_print_vertical_metric_list(
     }
     trusty_bench_print_col_header(trusty_bench_max_metric_digit_width, "Min",
                                   false);
-    trusty_bench_print_col_header(trusty_bench_max_metric_digit_width, "Max",
-                                  false);
     trusty_bench_print_col_header(trusty_bench_max_metric_digit_width, "Avg",
+                                  false);
+    trusty_bench_print_col_header(trusty_bench_max_metric_digit_width, "Max",
                                   false);
     trusty_bench_print_col_header(trusty_bench_max_metric_digit_width, "Cold",
                                   false);
@@ -402,17 +406,26 @@ static inline void trusty_bench_print_vertical_metric_list(
             trusty_bench_print_col_header(trusty_bench_max_param_name_width,
                                           buf, false);
         }
-        trusty_bench_print_col_stat(
-                trusty_bench_max_metric_digit_width,
-                entry->metric.aggregates[BENCH_AGGREGATE_MIN], entry->name);
-        trusty_bench_print_col_stat(
-                trusty_bench_max_metric_digit_width,
-                entry->metric.aggregates[BENCH_AGGREGATE_MAX], entry->name);
-        trusty_bench_print_col_stat(
-                trusty_bench_max_metric_digit_width,
-                entry->metric.aggregates[BENCH_AGGREGATE_AVG], entry->name);
-        trusty_bench_print_col_stat(trusty_bench_max_metric_digit_width,
-                                    entry->metric.cold, entry->name);
+
+        if (entry->metric.cnt) {
+            trusty_bench_print_col_stat(
+                    trusty_bench_max_metric_digit_width,
+                    entry->metric.aggregates[BENCH_AGGREGATE_MIN], entry->name);
+            trusty_bench_print_col_stat(
+                    trusty_bench_max_metric_digit_width,
+                    entry->metric.aggregates[BENCH_AGGREGATE_AVG], entry->name);
+            trusty_bench_print_col_stat(
+                    trusty_bench_max_metric_digit_width,
+                    entry->metric.aggregates[BENCH_AGGREGATE_MAX], entry->name);
+            trusty_bench_print_col_stat(trusty_bench_max_metric_digit_width,
+                                        entry->metric.cold, entry->name);
+        } else {
+            for (int i = 0; i < 4; i++) {
+                trusty_bench_center_print(trusty_bench_max_metric_digit_width,
+                                          "-");
+                trusty_unittest_printf("|");
+            }
+        }
         trusty_unittest_printf("\n");
     }
     trusty_bench_print_border(width);
