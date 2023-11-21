@@ -115,6 +115,7 @@ TRUSTY_SDK_MODULES := \
 	trusty/user/base/lib/libc-trusty \
 	trusty/user/base/lib/libcxxabi-trusty \
 	trusty/user/base/lib/libstdc++-trusty \
+	trusty/user/base/lib/line-coverage \
 	trusty/user/base/lib/rng \
 	trusty/user/base/lib/spi/client \
 	trusty/user/base/lib/spi/common \
