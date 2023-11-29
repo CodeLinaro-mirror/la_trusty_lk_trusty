@@ -205,11 +205,14 @@ static ssize_t kern_msg_write_locked(struct ipc_msg_queue* mq,
             return ERR_INVALID_ARGS;
     }
 
-    /* copy message body */
-    ret = kern_iovec_to_membuf(
-            buf, mq->item_sz, (const struct iovec_kern*)msg->iov, msg->num_iov);
-    if (ret < 0)
-        return ret;
+    /* copy any message body */
+    if (likely(msg->num_iov)) {
+        ret = kern_iovec_to_membuf(buf, mq->item_sz,
+                                   (const struct iovec_kern*)msg->iov,
+                                   msg->num_iov);
+        if (ret < 0)
+            return ret;
+    }
 
     /* copy attached handles */
     for (uint i = 0; i < msg->num_handles; i++) {
