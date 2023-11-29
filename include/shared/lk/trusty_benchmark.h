@@ -132,8 +132,93 @@
 #include "trusty_bench_option_cb.h"
 #include "trusty_bench_print_tables.h"
 #include "trusty_unittest.h"
+#ifdef WITH_PTHREAD
+#include <lib/thread/pthread.h>
+#endif
+#include <uapi/err.h>
 
 __BEGIN_CDECLS
+
+/**
+ * struct benchmark_internal_state - Store internals for current bench.
+ * @last_bench_body_duration:   nanoseconds duration of the last execution of
+ *                              the bench body.
+ * @cur_param_idx:              index of current parameter in param_array.
+ */
+static struct benchmark_internal_state {
+    int64_t last_bench_body_duration;
+    size_t cur_param_idx;
+} bench_state;
+
+/**
+ * bench_get_duration_ns - convenience function to use in BENCH_RESULT to get
+ * the duration of last bench body execution.
+ *
+ * Return: The duration of the last completed BENCH body in nanoseconds.
+ */
+static inline int64_t bench_get_duration_ns(void) {
+    return bench_state.last_bench_body_duration;
+}
+
+/**
+ * bench_get_param_idx - convenience function to use to get the
+ * index of the current parameter BENCH_XXX is running for.
+ * Return: The index of the parameter BENCH_XXX is running for.
+ */
+static inline size_t bench_get_param_idx(void) {
+    return bench_state.cur_param_idx % trusty_cur_bench_nb_params;
+}
+
+/**
+ * bench_get_cpu_idx - convenience function to use to get the
+ * index of the current cpu BENCH_XXX is running for.
+ * Return: The index of the cpu BENCH_XXX is running for.
+ */
+static inline size_t bench_get_cpu_idx(void) {
+    return bench_state.cur_param_idx / trusty_cur_bench_nb_params;
+}
+
+/*
+ * Helper macros to run on tests on all CPUs
+ */
+
+#ifdef WITH_PTHREAD
+static int trusty_bench_multi_cpus_setup(void) {
+    if (trusty_bench_nb_cpu > 1) {
+        cpu_set_t cpu_set;
+
+        CPU_ZERO(&cpu_set);
+        CPU_SET(bench_state.cur_param_idx / trusty_cur_bench_nb_params,
+                &cpu_set);
+
+        return pthread_setaffinity_np(pthread_self(), sizeof(cpu_set_t),
+                                      &cpu_set);
+    }
+    return NO_ERROR;
+}
+
+static int trusty_bench_multi_cpus_teardown(void) {
+    if (trusty_bench_nb_cpu > 1) {
+        cpu_set_t cpu_set;
+
+        CPU_ZERO(&cpu_set);
+        for (int i = 0; i < SMP_MAX_CPUS; i++) {
+            CPU_SET(i, &cpu_set);
+        }
+
+        return pthread_setaffinity_np(pthread_self(), sizeof(cpu_set_t),
+                                      &cpu_set);
+    }
+    return NO_ERROR;
+}
+#else
+static int trusty_bench_multi_cpus_setup(void) {
+    return NO_ERROR;
+}
+static int trusty_bench_multi_cpus_teardown(void) {
+    return NO_ERROR;
+}
+#endif
 
 /**
  * trusty_bench_update_metric -  Update the appropriate metric with the value
@@ -179,8 +264,8 @@ static inline void trusty_bench_run_metrics(struct list_node* metric_list,
 }
 
 /**
- * trusty_bench_run_metrics -        Run All Metric Updaters after one iteration
- * of bench function for all param/metric in the last BENCH.
+ * trusty_bench_reset_metrics -        Run All Metric Updaters after one
+ * iteration of bench function for all param/metric in the last BENCH.
  * @metric_list:        List of metrics aggregated during all BENCH runs.
  * @param_idx:          Index of the current parameter in the param_array of
  *                      BENCH.
@@ -241,36 +326,6 @@ static inline void trusty_bench_reset_metrics(struct list_node* metric_list,
     }                                                                            \
                                                                                  \
     static int64_t update_##suite_name##_##bench_name##_##metric_name(void)
-
-/**
- * struct benchmark_internal_state - Store internals for current bench.
- * @last_bench_body_duration:   nanoseconds duration of the last execution of
- *                              the bench body.
- * @cur_param_idx:              index of current parameter in param_array.
- */
-static struct benchmark_internal_state {
-    int64_t last_bench_body_duration;
-    size_t cur_param_idx;
-} bench_state;
-
-/**
- * bench_get_duration_ns - convenience function to use in BENCH_RESULT to get
- * the duration of last bench body execution.
- *
- * Return: The duration of the last completed BENCH body in nanoseconds.
- */
-static inline int64_t bench_get_duration_ns(void) {
-    return bench_state.last_bench_body_duration;
-}
-
-/**
- * bench_get_param_idx - convenience function to use to get the
- * index of the current parameter BENCH_XXX is running for.
- * Return: The index of the parameter BENCH_XXX is running for.
- */
-static inline size_t bench_get_param_idx(void) {
-    return bench_state.cur_param_idx;
-}
 
 /**
  * PARAM_TEST_NODES_SIMPLE -    Create the unparameterized test node lists for
@@ -426,7 +481,9 @@ static inline int get_extended_test_name(const char* test_name_in,
                              STRINGIFY(params));                              \
     static trusty_bench_print_callback_t trusty_bench_print_cb =              \
             &BENCHMARK_PRINT_CB;                                              \
-    for (size_t idx_param = 0; idx_param < nb_params; ++idx_param) {          \
+    trusty_cur_bench_nb_params = nb_params;                                   \
+    for (size_t idx_param = 0; idx_param < (nb_params * trusty_bench_nb_cpu); \
+         ++idx_param) {                                                       \
         bench_state.cur_param_idx = idx_param;                                \
         char* extended_test_name = NULL;                                      \
         int res_alloc = get_extended_test_name(                               \
@@ -439,7 +496,13 @@ static inline int get_extended_test_name(const char* test_name_in,
         }                                                                     \
         TEST_BEGIN_FUNC(STRINGIFY(suite_name), extended_test_name);           \
                                                                               \
-        int rc = suite_name##_setup();                                        \
+        int rc = trusty_bench_multi_cpus_setup();                             \
+        if (rc != NO_ERROR) {                                                 \
+            _test_context.skipped = true;                                     \
+            _test_context.tests_skipped++;                                    \
+        } else {                                                              \
+            rc = suite_name##_setup();                                        \
+        }                                                                     \
                                                                               \
         if (_test_context.skipped) {                                          \
             trusty_unittest_print_status(" SKIPPED");                         \
@@ -502,11 +565,16 @@ static inline int get_extended_test_name(const char* test_name_in,
             }                                                                 \
         }                                                                     \
         suite_name##_teardown();                                              \
+        rc = trusty_bench_multi_cpus_teardown();                              \
+        if (rc != NO_ERROR) {                                                 \
+            TLOGW("failed to reset CPU affinity: %d\n", rc);                  \
+        }                                                                     \
         TEST_END_FUNC();                                                      \
         free(extended_test_name);                                             \
         extended_test_name = NULL;                                            \
     }                                                                         \
-    trusty_bench_print_cb(&metric_list, nb_params, STRINGIFY(suite_name),     \
+    trusty_bench_print_cb(&metric_list, (nb_params * trusty_bench_nb_cpu),    \
+                          STRINGIFY(suite_name),                              \
                           STRINGIFY(bench_name##_##params));                  \
     trusty_bench_get_param_name_cb = NULL;                                    \
     trusty_bench_get_formatted_value_cb = NULL
@@ -521,8 +589,8 @@ static inline int get_extended_test_name(const char* test_name_in,
  * @params:                 An array T array_name[nb_params] of parameter
  * @nb_params:              Number of parameters in the parameter Array
  */
-#define BENCH_PARAMETERIZED_PTR(suite_name, bench_name, nb_runs, params,         \
-                                nb_params)                                       \
+#define BENCH_PARAMETERIZED_PTR(nb_cpu, suite_name, bench_name, nb_runs,         \
+                                params, nb_params)                               \
     static int suite_name##_##bench_name##_inner_##params(void);                 \
     static void suite_name##_##bench_name##_bench_##params(void);                \
     static struct list_node suite_name##_##bench_name##_metric_list =            \
@@ -532,10 +600,11 @@ static inline int get_extended_test_name(const char* test_name_in,
                     suite_name##_##bench_name##_metric_##params##_list);         \
                                                                                  \
     static void suite_name##_##bench_name##_bench_##params(void) {               \
+        trusty_bench_nb_cpu = nb_cpu;                                            \
         struct bench_metric_list_node* metric_pool = set_param_metric(           \
                 &suite_name##_##bench_name##_metric_list,                        \
                 &suite_name##_##bench_name##_metric_##params##_list,             \
-                nb_params);                                                      \
+                (nb_params * trusty_bench_nb_cpu));                              \
         if (metric_pool == NULL) {                                               \
             _test_context.hard_fail = true;                                      \
             return;                                                              \
@@ -555,8 +624,8 @@ static inline int get_extended_test_name(const char* test_name_in,
  * @nb_runs:                The number of execution of its body for each param
  * @params:                 An array T array_name[nb_params] of parameter
  */
-#define BENCH_PARAMETERIZED(suite_name, bench_name, nb_runs, params) \
-    BENCH_PARAMETERIZED_PTR(suite_name, bench_name, nb_runs, params, \
+#define BENCH_PARAMETERIZED(nb_cpu, suite_name, bench_name, nb_runs, params) \
+    BENCH_PARAMETERIZED_PTR(nb_cpu, suite_name, bench_name, nb_runs, params, \
                             countof(params))
 
 /**
@@ -565,13 +634,14 @@ static inline int get_extended_test_name(const char* test_name_in,
  * @bench_name:         Unique identifier of the Bench in the suite.
  * @nb_runs:            The number of execution of its body.
  */
-#define BENCH_SIMPLE(suite_name, bench_name, nb_runs)                    \
+#define BENCH_SIMPLE(nb_cpu, suite_name, bench_name, nb_runs)            \
     static int suite_name##_##bench_name##_inner_(void);                 \
     static void suite_name##_##bench_name##_bench_(void);                \
     static struct list_node suite_name##_##bench_name##_metric_list =    \
             LIST_INITIAL_VALUE(suite_name##_##bench_name##_metric_list); \
     static void suite_name##_##bench_name##_bench_(void) {               \
         bench_state.cur_param_idx = 0;                                   \
+        trusty_bench_nb_cpu = nb_cpu;                                    \
         BENCH_CORE(suite_name, bench_name, nb_runs, 1, ,                 \
                    suite_name##_##bench_name##_metric_list);             \
     }                                                                    \
@@ -610,7 +680,23 @@ static inline int get_extended_test_name(const char* test_name_in,
  * @nb_params:              [optional] if 4th parameter is a pointer, Number of
  *                          parameters in the parameter Array
  */
-#define BENCH(...) CAT(BENCH_, EVAL(NB_ARGS(__VA_ARGS__)))(__VA_ARGS__)
+#define BENCH(...) CAT(BENCH_, EVAL(NB_ARGS(__VA_ARGS__)))(1, __VA_ARGS__)
+
+/**
+ * BENCH_ALL_CPU - Called 3, 4 or 5 parameters. This allows
+ *                          to reuse Other macros for different bench by
+ * aliasing an array to a pointer
+ * @suite_name:             Identifier of the current suite.
+ * @bench_name:             Unique identifier of the Bench in the suite.
+ * @nb_runs:                The number of execution of its body for each param
+ * @params:                 [optional] An array T array_name[nb_params] of
+ *                          parameter, or a pointer T*, in the latter case a 5th
+ *                          parameter is needed
+ * @nb_params:              [optional] if 4th parameter is a pointer, Number of
+ *                          parameters in the parameter Array
+ */
+#define BENCH_ALL_CPU(...) \
+    CAT(BENCH_, EVAL(NB_ARGS(__VA_ARGS__)))(SMP_MAX_CPUS, __VA_ARGS__)
 
 /*
  * PARAM_TEST_NODES - Routing the PARAM_TEST_NODES macros depending on its
