@@ -89,8 +89,8 @@ int binder_discover_get_service(const char* port,
             android::RpcTransportCtxFactoryTipcTrusty::make());
     android::status_t status = sess->setupPreconnectedClient({}, [=]() {
         int srv_fd = connect(port, IPC_CONNECT_WAIT_FOR_PORT);
-        return srv_fd >= 0 ? android::base::unique_fd(srv_fd)
-                           : android::base::unique_fd();
+        return srv_fd >= 0 ? android::binder::unique_fd(srv_fd)
+                           : android::binder::unique_fd();
     });
     if (status != android::OK) {
         return status;
