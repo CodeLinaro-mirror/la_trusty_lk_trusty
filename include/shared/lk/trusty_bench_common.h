@@ -117,3 +117,13 @@ static inline void trusty_bench_sprint_col_stat(char* buffer,
                                             metric_name);
     }
 }
+
+/* Number of CPU on which to bench */
+static uint8_t trusty_bench_nb_cpu = 1;
+static size_t trusty_cur_bench_nb_params = 1;
+static size_t trusty_bench_multi_cpu_param_idx(size_t param_idx) {
+    return param_idx % trusty_cur_bench_nb_params;
+}
+static size_t trusty_bench_cpu_idx(size_t param_idx) {
+    return param_idx / trusty_cur_bench_nb_params;
+}
