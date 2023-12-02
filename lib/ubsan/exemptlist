@@ -76,5 +76,7 @@ src:external/dtc/libfdt/*
 # calls from C++ into Rust and the latter does not support CFI.
 # TODO(b/181755948): Remove these lines when that changes.
 [cfi-icall]
-src:*/libbinder_rpc_unstable.cpp
-src:*/ndk/ibinder.cpp
+# This is the file path as seen by clang
+src:frameworks/native/libs/binder/trusty/binder_rpc_unstable/../../libbinder_rpc_unstable.cpp
+src:frameworks/native/libs/binder/ndk/ibinder.cpp
+src:frameworks/native/libs/binder/ndk/parcel.cpp
