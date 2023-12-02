@@ -23,6 +23,7 @@
 #include <lib/shared/device_tree/device_tree.h>
 #include <lib/shared/ibinder/macros.h>
 #include <stdio.h>
+#include <trusty_log.h>
 #include <uapi/err.h>
 
 #include <com/android/trusty/device_tree/IDeviceTree.h>
