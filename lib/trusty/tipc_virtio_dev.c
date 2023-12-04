@@ -90,6 +90,8 @@ struct tipc_dev {
     struct vqueue vqs[TIPC_VQ_NUM];
     struct tipc_ept epts[TIPC_ADDR_MAX_NUM];
     unsigned long inuse[BITMAP_NUM_WORDS(TIPC_ADDR_MAX_NUM)];
+    struct vqueue_mapped_list send_mapped;
+    struct vqueue_mapped_list receive_mapped;
 
     event_t have_handles;
     struct handle_list handle_list;
@@ -101,6 +103,7 @@ struct tipc_dev {
 
     bool tx_stop;
     bool rx_stop;
+    bool reuse_mapping;
 };
 
 struct tipc_shm {
@@ -126,6 +129,10 @@ enum tipc_ctrl_msg_types {
     TIPC_CTRL_MSGTYPE_CONN_RSP,
     TIPC_CTRL_MSGTYPE_DISC_REQ,
     TIPC_CTRL_MSGTYPE_RELEASE,
+    TIPC_CTRL_MSGTYPE_REUSE_MSGBUF_REQ,
+    TIPC_CTRL_MSGTYPE_REUSE_MSGBUF_RSP,
+    TIPC_CTRL_MSGTYPE_UNMAP_REQ,
+    TIPC_CTRL_MSGTYPE_UNMAP_RSP,
 };
 
 /*
@@ -161,6 +168,15 @@ struct tipc_disc_req_body {
 } __PACKED;
 
 struct tipc_release_body {
+    uint64_t id;
+} __PACKED;
+
+struct tipc_unmap_req_body {
+    uint64_t id;
+} __PACKED;
+
+struct tipc_unmap_rsp_body {
+    int32_t result;
     uint64_t id;
 } __PACKED;
 
@@ -474,6 +490,48 @@ static int handle_disc_req(struct tipc_dev* dev,
     return NO_ERROR;
 }
 
+static int handle_reuse_msgbuf_req(struct tipc_dev* dev, uint32_t remote) {
+    struct {
+        struct tipc_ctrl_msg_hdr hdr;
+    } msg;
+
+    /* on or off based on request */
+    dev->reuse_mapping = true;
+
+    /* send response */
+    msg.hdr.type = TIPC_CTRL_MSGTYPE_REUSE_MSGBUF_RSP;
+    msg.hdr.body_len = 0;
+
+    return tipc_send_buf(dev, TIPC_CTRL_ADDR, TIPC_CTRL_ADDR, &msg, sizeof(msg),
+                         true);
+}
+
+static int handle_unmap_req(struct tipc_dev* dev,
+                            uint32_t remote,
+                            const volatile struct tipc_unmap_req_body* ns_req) {
+    struct vqueue_mapped_list* mapped[2];
+    struct {
+        struct tipc_ctrl_msg_hdr hdr;
+        struct tipc_unmap_rsp_body body;
+    } msg;
+
+    mapped[0] = &dev->send_mapped;
+    mapped[1] = &dev->receive_mapped;
+
+    /* try to unmap */
+    msg.body.result = vqueue_unmap_memid(ns_req->id, mapped, 2);
+
+    /* copy id from request to response so that host can reclaim */
+    msg.body.id = ns_req->id;
+
+    /* send response */
+    msg.hdr.type = TIPC_CTRL_MSGTYPE_UNMAP_RSP;
+    msg.hdr.body_len = sizeof(msg.body);
+
+    return tipc_send_buf(dev, TIPC_CTRL_ADDR, TIPC_CTRL_ADDR, &msg, sizeof(msg),
+                         true);
+}
+
 static int handle_ctrl_msg(struct tipc_dev* dev,
                            uint32_t remote,
                            const volatile void* ns_data,
@@ -509,6 +567,16 @@ static int handle_ctrl_msg(struct tipc_dev* dev,
         if (msg_body_len != sizeof(struct tipc_disc_req_body))
             break;
         return handle_disc_req(dev, remote, ns_msg_body);
+
+    case TIPC_CTRL_MSGTYPE_REUSE_MSGBUF_REQ:
+        if (msg_body_len != 0)
+            break;
+        return handle_reuse_msgbuf_req(dev, remote);
+
+    case TIPC_CTRL_MSGTYPE_UNMAP_REQ:
+        if (msg_body_len != sizeof(struct tipc_unmap_req_body))
+            break;
+        return handle_unmap_req(dev, remote, ns_msg_body);
 
     default:
         break;
@@ -684,7 +752,8 @@ static int handle_rx_msg(struct tipc_dev* dev, struct vqueue_buf* buf) {
 
     /* map in_iovs, Non-secure, no-execute, cached, read-only */
     uint map_flags = ARCH_MMU_FLAG_PERM_NO_EXECUTE | ARCH_MMU_FLAG_PERM_RO;
-    int ret = vqueue_map_iovs(dev->vd.client_id, &buf->in_iovs, map_flags);
+    int ret = vqueue_map_iovs(dev->vd.client_id, &buf->in_iovs, map_flags,
+                              &dev->receive_mapped);
     if (ret) {
         TRACEF("failed to map iovs %d\n", ret);
         return ret;
@@ -726,7 +795,9 @@ static int handle_rx_msg(struct tipc_dev* dev, struct vqueue_buf* buf) {
     }
 
 done:
-    vqueue_unmap_iovs(&buf->in_iovs);
+    if (!dev->reuse_mapping) {
+        vqueue_unmap_iovs(&buf->in_iovs, &dev->receive_mapped);
+    }
 
     return ret;
 }
@@ -1262,7 +1333,8 @@ static int tipc_send_data(struct tipc_dev* dev,
 
     /* map in provided buffers (no-execute, read-write) */
     uint map_flags = ARCH_MMU_FLAG_PERM_NO_EXECUTE;
-    ret = vqueue_map_iovs(dev->vd.client_id, &buf.out_iovs, map_flags);
+    ret = vqueue_map_iovs(dev->vd.client_id, &buf.out_iovs, map_flags,
+                          &dev->send_mapped);
     if (ret == NO_ERROR) {
         struct tipc_hdr* hdr = buf.out_iovs.iovs[0].iov_base;
 
@@ -1287,7 +1359,8 @@ static int tipc_send_data(struct tipc_dev* dev,
             ret += sizeof(struct tipc_hdr);
         }
 
-        vqueue_unmap_iovs(&buf.out_iovs);
+        if (!dev->reuse_mapping)
+            vqueue_unmap_iovs(&buf.out_iovs, &dev->send_mapped);
     }
 
 done:
@@ -1357,7 +1430,16 @@ status_t create_tipc_device(struct trusty_virtio_bus* vb,
     handle_list_init(&dev->handle_list);
     event_init(&dev->have_handles, false, EVENT_FLAG_AUTOUNSIGNAL);
 
+    bst_root_initialize(&dev->send_mapped.list);
+    mutex_init(&dev->send_mapped.lock);
+    dev->send_mapped.in_direction = false;
+    bst_root_initialize(&dev->receive_mapped.list);
+    mutex_init(&dev->receive_mapped.lock);
+    dev->receive_mapped.in_direction = true;
+    dev->reuse_mapping = false;
+
     ret = virtio_register_device(vb, &dev->vd);
+
     if (ret != NO_ERROR)
         goto err_register;
 

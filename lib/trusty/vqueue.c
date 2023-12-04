@@ -211,11 +211,64 @@ int vqueue_get_avail_buf(struct vqueue* vq, struct vqueue_buf* iovbuf) {
     return ret;
 }
 
+struct vqueue_mem_obj {
+    ext_mem_client_id_t client_id;
+    ext_mem_obj_id_t id;
+    void* iov_base;
+    size_t size;
+    struct bst_node node;
+};
+
+static struct vqueue_mem_obj* vqueue_mem_obj_from_bst_node(
+        struct bst_node* node) {
+    return containerof(node, struct vqueue_mem_obj, node);
+}
+
+static int vqueue_mem_obj_cmp(struct bst_node* a_bst, struct bst_node* b_bst) {
+    struct vqueue_mem_obj* a = vqueue_mem_obj_from_bst_node(a_bst);
+    struct vqueue_mem_obj* b = vqueue_mem_obj_from_bst_node(b_bst);
+
+    return a->id < b->id ? 1 : a->id > b->id ? -1 : 0;
+}
+
+static void vqueue_mem_obj_initialize(struct vqueue_mem_obj* obj,
+                                      ext_mem_client_id_t client_id,
+                                      ext_mem_obj_id_t id,
+                                      void* iov_base,
+                                      size_t size) {
+    obj->client_id = client_id;
+    obj->id = id;
+    obj->iov_base = iov_base;
+    obj->size = size;
+    bst_node_initialize(&obj->node);
+}
+
+static bool vqueue_mem_insert(struct bst_root* objs,
+                              struct vqueue_mem_obj* obj) {
+    return bst_insert(objs, &obj->node, vqueue_mem_obj_cmp);
+}
+
+static struct vqueue_mem_obj* vqueue_mem_lookup(struct bst_root* objs,
+                                                ext_mem_obj_id_t id) {
+    struct vqueue_mem_obj ref_obj;
+    ref_obj.id = id;
+    return bst_search_type(objs, &ref_obj, vqueue_mem_obj_cmp,
+                           struct vqueue_mem_obj, node);
+}
+
+static inline void vqueue_mem_delete(struct bst_root* objs,
+                                     struct vqueue_mem_obj* obj) {
+    bst_delete(objs, &obj->node);
+}
+
 int vqueue_map_iovs(ext_mem_client_id_t client_id,
                     struct vqueue_iovs* vqiovs,
-                    u_int flags) {
+                    u_int flags,
+                    struct vqueue_mapped_list* mapped_list) {
     uint i;
     int ret;
+    size_t size;
+    struct vqueue_mem_obj* obj;
 
     DEBUG_ASSERT(vqiovs);
     DEBUG_ASSERT(vqiovs->shared_mem_id);
@@ -223,14 +276,61 @@ int vqueue_map_iovs(ext_mem_client_id_t client_id,
     DEBUG_ASSERT(vqiovs->used <= vqiovs->cnt);
 
     for (i = 0; i < vqiovs->used; i++) {
+        /* see if it's already been mapped */
+        mutex_acquire(&mapped_list->lock);
+        obj = vqueue_mem_lookup(&mapped_list->list, vqiovs->shared_mem_id[i]);
+        mutex_release(&mapped_list->lock);
+
+        if (obj && obj->client_id == client_id &&
+            vqiovs->iovs[i].iov_len <= obj->size) {
+            LTRACEF("iov restored %s id= %lu (base= %p, size= %lu)\n",
+                    mapped_list->in_direction ? "IN" : "OUT",
+                    (unsigned long)vqiovs->shared_mem_id[i], obj->iov_base,
+                    (unsigned long)obj->size);
+            vqiovs->iovs[i].iov_base = obj->iov_base;
+            continue; /* use the previously mapped */
+        } else if (obj) {
+            /* otherwise, we need to drop old mapping and remap  */
+            TRACEF("iov needs remapped for id= %lu\n",
+                   (unsigned long)vqiovs->shared_mem_id[i]);
+            mutex_acquire(&mapped_list->lock);
+            vqueue_mem_delete(&mapped_list->list, obj);
+            mutex_release(&mapped_list->lock);
+            free(obj);
+        }
+
+        /* allocate since it may be reused instead of unmapped after use */
+        obj = calloc(1, sizeof(struct vqueue_mem_obj));
+        if (unlikely(!obj)) {
+            TRACEF("calloc failure for vqueue_mem_obj for iov\n");
+            ret = ERR_NO_MEMORY;
+            goto err;
+        }
+
+        /* map it */
         vqiovs->iovs[i].iov_base = NULL;
+        size = round_up(vqiovs->iovs[i].iov_len, PAGE_SIZE);
         ret = ext_mem_map_obj_id(vmm_get_kernel_aspace(), "vqueue-buf",
                                  client_id, vqiovs->shared_mem_id[i], 0, 0,
-                                 round_up(vqiovs->iovs[i].iov_len, PAGE_SIZE),
-                                 &vqiovs->iovs[i].iov_base, PAGE_SIZE_SHIFT, 0,
-                                 flags);
-        if (ret)
+                                 size, &vqiovs->iovs[i].iov_base,
+                                 PAGE_SIZE_SHIFT, 0, flags);
+        if (ret) {
+            free(obj);
             goto err;
+        }
+
+        vqueue_mem_obj_initialize(obj, client_id, vqiovs->shared_mem_id[i],
+                                  vqiovs->iovs[i].iov_base, size);
+
+        mutex_acquire(&mapped_list->lock);
+        if (unlikely(!vqueue_mem_insert(&mapped_list->list, obj)))
+            panic("Unhandled duplicate entry in ext_mem for iov\n");
+        mutex_release(&mapped_list->lock);
+
+        LTRACEF("iov saved %s id= %lu (base= %p, size= %lu)\n",
+                mapped_list->in_direction ? "IN" : "OUT",
+                (unsigned long)vqiovs->shared_mem_id[i],
+                vqiovs->iovs[i].iov_base, (unsigned long)size);
     }
 
     return NO_ERROR;
@@ -245,7 +345,10 @@ err:
     return ret;
 }
 
-void vqueue_unmap_iovs(struct vqueue_iovs* vqiovs) {
+void vqueue_unmap_iovs(struct vqueue_iovs* vqiovs,
+                       struct vqueue_mapped_list* mapped_list) {
+    struct vqueue_mem_obj* obj;
+
     DEBUG_ASSERT(vqiovs);
     DEBUG_ASSERT(vqiovs->shared_mem_id);
     DEBUG_ASSERT(vqiovs->iovs);
@@ -257,7 +360,64 @@ void vqueue_unmap_iovs(struct vqueue_iovs* vqiovs) {
         vmm_free_region(vmm_get_kernel_aspace(),
                         (vaddr_t)vqiovs->iovs[i].iov_base);
         vqiovs->iovs[i].iov_base = NULL;
+
+        /* remove from list since it has been unmapped */
+        mutex_acquire(&mapped_list->lock);
+        obj = vqueue_mem_lookup(&mapped_list->list, vqiovs->shared_mem_id[i]);
+        if (obj) {
+            LTRACEF("iov removed %s id= %lu (base= %p, size= %lu)\n",
+                    mapped_list->in_direction ? "IN" : "OUT",
+                    (unsigned long)vqiovs->shared_mem_id[i],
+                    vqiovs->iovs[i].iov_base,
+                    (unsigned long)vqiovs->iovs[i].iov_len);
+            vqueue_mem_delete(&mapped_list->list, obj);
+            free(obj);
+        } else {
+            TRACEF("iov mapping not found for id= %lu (base= %p, size= %lu)\n",
+                   (unsigned long)vqiovs->shared_mem_id[i],
+                   vqiovs->iovs[i].iov_base,
+                   (unsigned long)vqiovs->iovs[i].iov_len);
+        }
+        mutex_release(&mapped_list->lock);
     }
+}
+
+int vqueue_unmap_memid(ext_mem_obj_id_t id,
+                       struct vqueue_mapped_list* mapped_list[],
+                       int list_cnt) {
+    struct vqueue_mapped_list* mapped;
+    struct vqueue_mem_obj* obj;
+    struct vqueue_iovs fake_vqiovs;
+    ext_mem_obj_id_t fake_shared_mem_id[1];
+    struct iovec_kern fake_iovs[1];
+
+    /* determine which list this entry is in */
+    for (int i = 0; i < list_cnt; i++) {
+        mapped = mapped_list[i];
+        obj = vqueue_mem_lookup(&mapped->list, id);
+        if (obj)
+            break;
+        mapped = NULL;
+    }
+
+    if (mapped) {
+        /* fake a vqueue_iovs struct to use common interface */
+        memset(&fake_vqiovs, 0, sizeof(fake_vqiovs));
+        fake_vqiovs.iovs = fake_iovs;
+        fake_vqiovs.shared_mem_id = fake_shared_mem_id;
+        fake_vqiovs.used = 1;
+        fake_vqiovs.cnt = 1;
+        fake_vqiovs.iovs[0].iov_base = obj->iov_base;
+        fake_vqiovs.iovs[0].iov_len = obj->size;
+        fake_vqiovs.shared_mem_id[0] = id;
+
+        /* unmap */
+        vqueue_unmap_iovs(&fake_vqiovs, mapped);
+
+        return NO_ERROR;
+    }
+
+    return ERR_NOT_FOUND;
 }
 
 static int _vqueue_add_buf_locked(struct vqueue* vq,
