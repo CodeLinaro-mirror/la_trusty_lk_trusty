@@ -22,24 +22,24 @@
 
 #include <debug.h>
 
-#define _tlog(level, fmt, x...)                                  \
-    do {                                                         \
-        dprintf(level, "%s: %d: " fmt, TLOG_TAG, __LINE__, ##x); \
-    } while (0)
+#define _tlog(level, fmt, x...) dprintf(level, fmt, ##x)
+#define _vtlog(level, fmt, args) vdprintf(level, fmt, args)
 
-#define TLOG(fmt, x...) _tlog(ALWAYS, fmt, ##x)
+#define TLOG(fmt, x...) _tlog(ALWAYS, "%s: %d: " fmt, TLOG_TAG, __LINE__, ##x)
 
 /* debug  */
-#define TLOGD(fmt, x...) _tlog(SPEW, fmt, ##x)
+#define TLOGD(fmt, x...) _tlog(SPEW, "%s: %d: " fmt, TLOG_TAG, __LINE__, ##x)
 
 /* info */
-#define TLOGI(fmt, x...) _tlog(SPEW, fmt, ##x)
+#define TLOGI(fmt, x...) _tlog(SPEW, "%s: %d: " fmt, TLOG_TAG, __LINE__, ##x)
 
 /* warning */
-#define TLOGW(fmt, x...) _tlog(INFO, fmt, ##x)
+#define TLOGW(fmt, x...) _tlog(INFO, "%s: %d: " fmt, TLOG_TAG, __LINE__, ##x)
 
 /* error */
-#define TLOGE(fmt, x...) _tlog(CRITICAL, fmt, ##x)
+#define TLOGE(fmt, x...) \
+    _tlog(CRITICAL, "%s: %d: " fmt, TLOG_TAG, __LINE__, ##x)
 
 /* critical */
-#define TLOGC(fmt, x...) _tlog(CRITICAL, fmt, ##x)
+#define TLOGC(fmt, x...) \
+    _tlog(CRITICAL, "%s: %d: " fmt, TLOG_TAG, __LINE__, ##x)
