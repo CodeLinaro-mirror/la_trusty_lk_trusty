@@ -37,6 +37,9 @@
 #define PACKBENCH_STR_REP8(s) PACKBENCH_STR_REP4(s) PACKBENCH_STR_REP4(s)
 #define PACKBENCH_STR_REP16(s) PACKBENCH_STR_REP8(s) PACKBENCH_STR_REP8(s)
 
+/* See b/315446015 */
+int cpu[1];
+
 BENCH_SETUP(pac) {
     return NO_ERROR;
 }
@@ -50,29 +53,21 @@ BENCH_TEARDOWN(pac) {}
  * the instruction functional, though this benchmark does not test the
  * instruction - see pactest instead.
  */
-BENCH(pac, pacia, RUNS) {
+BENCH_ALL_CPU(pac, pacia, RUNS, cpu) {
     uint64_t val = 0;
 
     for (uint64_t i = 0; i < LOOPS; i++) {
-        __asm__ volatile(
-                ".arch_extension pauth\n\t"
-                "PACIA %0, %1\n\tPACIA %0, %1\n\t"
-                "PACIA %0, %1\n\tPACIA %0, %1\n\t"
-                "PACIA %0, %1\n\tPACIA %0, %1\n\t"
-                "PACIA %0, %1\n\tPACIA %0, %1\n\t"
-                "PACIA %0, %1\n\tPACIA %0, %1\n\t"
-                "PACIA %0, %1\n\tPACIA %0, %1\n\t"
-                "PACIA %0, %1\n\tPACIA %0, %1\n\t"
-                "PACIA %0, %1\n\tPACIA %0, %1\n\t"
-                : "+r"(val)
-                : "r"(i));
+        __asm__ volatile(".arch_extension pauth\n\t" PACKBENCH_STR_REP16(
+                                 "PACIA %0, %1\n\t")
+                         : "+r"(val)
+                         : "r"(i));
     }
 
     return NO_ERROR;
 }
 
-BENCH_RESULT(pac, pacia, ns_per_pacia) {
-    return bench_get_duration_ns() / (LOOPS * INSTRUCTIONS_PER_LOOP);
+BENCH_RESULT(pac, pacia, ps_per_pacia) {
+    return (bench_get_duration_ns() * 1000u) / (LOOPS * INSTRUCTIONS_PER_LOOP);
 }
 
 BENCH_RESULT(pac, pacia, us_total) {
@@ -90,29 +85,21 @@ BENCH_RESULT(pac, pacia, instructions) {
  * Note we cannot test AUTIA alone since it may generate an exception if it
  * fails.
  */
-BENCH(pac, pacautia, RUNS) {
+BENCH_ALL_CPU(pac, pacautia, RUNS, cpu) {
     uint64_t val = 0;
 
     for (uint64_t i = 0; i < LOOPS; i++) {
-        __asm__ volatile(
-                ".arch_extension pauth\n\t"
-                "PACIA %0, %1\n\tAUTIA %0, %1\n\t"
-                "PACIA %0, %1\n\tAUTIA %0, %1\n\t"
-                "PACIA %0, %1\n\tAUTIA %0, %1\n\t"
-                "PACIA %0, %1\n\tAUTIA %0, %1\n\t"
-                "PACIA %0, %1\n\tAUTIA %0, %1\n\t"
-                "PACIA %0, %1\n\tAUTIA %0, %1\n\t"
-                "PACIA %0, %1\n\tAUTIA %0, %1\n\t"
-                "PACIA %0, %1\n\tAUTIA %0, %1\n\t"
-                : "+r"(val)
-                : "r"(i));
+        __asm__ volatile(".arch_extension pauth\n\t" PACKBENCH_STR_REP16(
+                                 "PACIA %0, %1\n\tAUTIA %0, %1\n\t")
+                         : "+r"(val)
+                         : "r"(i));
     }
 
     return NO_ERROR;
 }
 
-BENCH_RESULT(pac, pacautia, ns_per_pacautia) {
-    return bench_get_duration_ns() / (LOOPS * INSTRUCTIONS_PER_LOOP);
+BENCH_RESULT(pac, pacautia, ps_per_pacautia) {
+    return (bench_get_duration_ns() * 1000u) / (LOOPS * INSTRUCTIONS_PER_LOOP);
 }
 
 BENCH_RESULT(pac, pacautia, us_total) {
@@ -129,29 +116,21 @@ BENCH_RESULT(pac, pacautia, instructions) {
  * the instruction functional, though this benchmark does not test the
  * instruction - see pactest instead.
  */
-BENCH(pac, pacib, RUNS) {
+BENCH_ALL_CPU(pac, pacib, RUNS, cpu) {
     uint64_t val = 0;
 
     for (uint64_t i = 0; i < LOOPS; i++) {
-        __asm__ volatile(
-                ".arch_extension pauth\n\t"
-                "PACIB %0, %1\n\tPACIB %0, %1\n\t"
-                "PACIB %0, %1\n\tPACIB %0, %1\n\t"
-                "PACIB %0, %1\n\tPACIB %0, %1\n\t"
-                "PACIB %0, %1\n\tPACIB %0, %1\n\t"
-                "PACIB %0, %1\n\tPACIB %0, %1\n\t"
-                "PACIB %0, %1\n\tPACIB %0, %1\n\t"
-                "PACIB %0, %1\n\tPACIB %0, %1\n\t"
-                "PACIB %0, %1\n\tPACIB %0, %1\n\t"
-                : "+r"(val)
-                : "r"(i));
+        __asm__ volatile(".arch_extension pauth\n\t" PACKBENCH_STR_REP16(
+                                 "PACIB %0, %1\n\t")
+                         : "+r"(val)
+                         : "r"(i));
     }
 
     return NO_ERROR;
 }
 
-BENCH_RESULT(pac, pacib, ns_per_pacib) {
-    return bench_get_duration_ns() / (LOOPS * INSTRUCTIONS_PER_LOOP);
+BENCH_RESULT(pac, pacib, ps_per_pacib) {
+    return (bench_get_duration_ns() * 1000u) / (LOOPS * INSTRUCTIONS_PER_LOOP);
 }
 
 BENCH_RESULT(pac, pacib, us_total) {
@@ -167,29 +146,21 @@ BENCH_RESULT(pac, pacib, instructions) {
  * Even if PAC is supported by the hardware, Trusty doesn't use or enable this
  * key.
  */
-BENCH(pac, pacautib, RUNS) {
+BENCH_ALL_CPU(pac, pacautib, RUNS, cpu) {
     uint64_t val = 0;
 
     for (uint64_t i = 0; i < LOOPS; i++) {
-        __asm__ volatile(
-                ".arch_extension pauth\n\t"
-                "PACIB %0, %1\n\tAUTIB %0, %1\n\t"
-                "PACIB %0, %1\n\tAUTIB %0, %1\n\t"
-                "PACIB %0, %1\n\tAUTIB %0, %1\n\t"
-                "PACIB %0, %1\n\tAUTIB %0, %1\n\t"
-                "PACIB %0, %1\n\tAUTIB %0, %1\n\t"
-                "PACIB %0, %1\n\tAUTIB %0, %1\n\t"
-                "PACIB %0, %1\n\tAUTIB %0, %1\n\t"
-                "PACIB %0, %1\n\tAUTIB %0, %1\n\t"
-                : "+r"(val)
-                : "r"(i));
+        __asm__ volatile(".arch_extension pauth\n\t" PACKBENCH_STR_REP16(
+                                 "PACIB %0, %1\n\tAUTIB %0, %1\n\t")
+                         : "+r"(val)
+                         : "r"(i));
     }
 
     return NO_ERROR;
 }
 
-BENCH_RESULT(pac, pacautib, ns_per_pacautib) {
-    return bench_get_duration_ns() / (LOOPS * INSTRUCTIONS_PER_LOOP);
+BENCH_RESULT(pac, pacautib, ps_per_pacautib) {
+    return (bench_get_duration_ns() * 1000u) / (LOOPS * INSTRUCTIONS_PER_LOOP);
 }
 
 BENCH_RESULT(pac, pacautib, us_total) {
@@ -204,7 +175,7 @@ BENCH_RESULT(pac, pacautib, instructions) {
 /*
  * Simple arithmetic instruction test.
  */
-BENCH(pac, add, RUNS) {
+BENCH_ALL_CPU(pac, add, RUNS, cpu) {
     uint64_t val = 0;
 
     for (uint64_t i = 0; i < EXTRA_LOOPS; i++) {
@@ -216,8 +187,9 @@ BENCH(pac, add, RUNS) {
     return NO_ERROR;
 }
 
-BENCH_RESULT(pac, add, ns_per_add) {
-    return bench_get_duration_ns() / (EXTRA_LOOPS * INSTRUCTIONS_PER_LOOP);
+BENCH_RESULT(pac, add, ps_per_add) {
+    return (bench_get_duration_ns() * 1000u) /
+           (EXTRA_LOOPS * INSTRUCTIONS_PER_LOOP);
 }
 
 BENCH_RESULT(pac, add, us_total) {
@@ -231,7 +203,7 @@ BENCH_RESULT(pac, add, instructions) {
 /*
  * NOP instruction test.
  */
-BENCH(pac, nop, RUNS) {
+BENCH_ALL_CPU(pac, nop, RUNS, cpu) {
     for (uint64_t i = 0; i < EXTRA_LOOPS; i++) {
         __asm__ volatile(PACKBENCH_STR_REP16(PACBENCH_NOP_INSTR));
     }
@@ -239,8 +211,9 @@ BENCH(pac, nop, RUNS) {
     return NO_ERROR;
 }
 
-BENCH_RESULT(pac, nop, ns_per_nop) {
-    return bench_get_duration_ns() / (EXTRA_LOOPS * INSTRUCTIONS_PER_LOOP);
+BENCH_RESULT(pac, nop, ps_per_nop) {
+    return (bench_get_duration_ns() * 1000u) /
+           (EXTRA_LOOPS * INSTRUCTIONS_PER_LOOP);
 }
 
 BENCH_RESULT(pac, nop, us_total) {
