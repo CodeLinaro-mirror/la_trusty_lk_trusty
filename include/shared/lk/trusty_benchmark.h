@@ -660,19 +660,29 @@ static inline int get_extended_bench_name(const char* test_name_in,
  * @bench_name:         Unique identifier of the Bench in the suite.
  * @nb_runs:            The number of execution of its body.
  */
-#define BENCH_SIMPLE(nb_cpu, suite_name, bench_name, nb_runs)            \
-    static int suite_name##_##bench_name##_inner_(void);                 \
-    static void suite_name##_##bench_name##_bench_(void);                \
-    static struct list_node suite_name##_##bench_name##_metric_list =    \
-            LIST_INITIAL_VALUE(suite_name##_##bench_name##_metric_list); \
-    static void suite_name##_##bench_name##_bench_(void) {               \
-        bench_state.cur_param_idx = 0;                                   \
-        trusty_bench_nb_cpu = nb_cpu;                                    \
-        BENCH_CORE(suite_name, bench_name, nb_runs, 1, ,                 \
-                   suite_name##_##bench_name##_metric_list);             \
-    }                                                                    \
-                                                                         \
-    PARAM_TEST_NODES(suite_name, bench_name)                             \
+#define BENCH_SIMPLE(nb_cpu, suite_name, bench_name, nb_runs)                  \
+    static int suite_name##_##bench_name##_inner_(void);                       \
+    static void suite_name##_##bench_name##_bench_(void);                      \
+    static struct list_node suite_name##_##bench_name##_metric_list =          \
+            LIST_INITIAL_VALUE(suite_name##_##bench_name##_metric_list);       \
+    static struct list_node suite_name##_##bench_name##_metric_cpu##_list =    \
+            LIST_INITIAL_VALUE(suite_name##_##bench_name##_metric_cpu##_list); \
+    static void suite_name##_##bench_name##_bench_(void) {                     \
+        bench_state.cur_param_idx = 0;                                         \
+        trusty_bench_nb_cpu = nb_cpu;                                          \
+        struct bench_metric_list_node* metric_pool = set_param_metric(         \
+                &suite_name##_##bench_name##_metric_list,                      \
+                &suite_name##_##bench_name##_metric_cpu##_list,                \
+                trusty_bench_nb_cpu);                                          \
+        if (metric_pool == NULL) {                                             \
+            _test_context.hard_fail = true;                                    \
+            return;                                                            \
+        }                                                                      \
+        BENCH_CORE(suite_name, bench_name, nb_runs, 1, ,                       \
+                   suite_name##_##bench_name##_metric_cpu##_list);             \
+    }                                                                          \
+                                                                               \
+    PARAM_TEST_NODES(suite_name, bench_name)                                   \
     static int suite_name##_##bench_name##_inner_(void)
 
 /*
