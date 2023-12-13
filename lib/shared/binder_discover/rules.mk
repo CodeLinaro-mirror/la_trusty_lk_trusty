@@ -32,7 +32,7 @@ MODULE_EXPORT_INCLUDES := $(LOCAL_DIR)/include
 
 ifeq ($(call TOBOOL,$(TRUSTY_USERSPACE)),true)
 MODULE_LIBRARY_EXPORTED_DEPS := \
-	external/lk/lib/binary_search_tree \
+	$(LKROOT)/lib/binary_search_tree \
 	frameworks/native/libs/binder/trusty \
 	trusty/user/base/lib/libstdc++-trusty \
 
