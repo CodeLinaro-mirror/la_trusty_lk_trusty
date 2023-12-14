@@ -48,7 +48,7 @@ $(info KERNEL_LIBC_RANDSEED = $(KERNEL_LIBC_RANDSEED))
 MODULE_DISABLE_LTO := true
 
 MUSL_DIR := external/trusty/musl
-LK_DIR := external/lk
+LK_DIR := $(LKROOT)
 LIBC_TRUSTY_DIR := trusty/user/base/lib/libc-trusty
 
 MODULE_INCLUDES += \

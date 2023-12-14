@@ -6,7 +6,7 @@ GLOBAL_DEFINES += \
 	WITH_DPC_TEST=1 \
 
 MODULE_DEPS += \
-	external/lk/lib/dpc \
+	$(LKROOT)/lib/dpc \
 	trusty/kernel/lib/unittest \
 
 MODULE_SRCS += \

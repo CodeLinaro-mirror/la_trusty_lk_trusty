@@ -15,7 +15,8 @@
 # This file lists kernel tests
 
 [
-    include("external/lk/build-config-kerneltests"),
+    include("external/lk/build-config-kerneltests", optional=True),
+    include("external/trusty/lk/build-config-kerneltests", optional=True),
     porttest("com.android.kernel.btitest"),
     porttest("com.android.kernel.cachetest"),
     porttest("com.android.kernel.console-unittest"),
