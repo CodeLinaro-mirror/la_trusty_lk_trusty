@@ -78,6 +78,11 @@ struct bench_metric_node {
  * @bench_result:       Function pointer holding the BENCH_RESULT body
  *                      Used to get the value to be aggregate for this metric
  *                      after each BENCH body run.
+ * @formatted_value_cb: A callback of
+ *                      trusty_bench_get_formatted_value_callback_t type for
+ *                      formatting the result value to a string
+ * @param_name_cb:      A callback of trusty_bench_get_param_name_callback_t
+ *                      type for formatting the param name
  */
 struct bench_metric_list_node {
     struct list_node node;
@@ -86,6 +91,8 @@ struct bench_metric_list_node {
     size_t param_idx;
     size_t col_sz;
     int64_t (*bench_result)(void);
+    trusty_bench_get_formatted_value_callback_t formatted_value_cb;
+    trusty_bench_get_param_name_callback_t param_name_cb;
 };
 
 /*

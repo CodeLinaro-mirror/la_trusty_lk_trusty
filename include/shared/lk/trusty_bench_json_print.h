@@ -67,7 +67,10 @@ static inline void trusty_bench_print_json_metric_list(
         trusty_unittest_printf("\"metric_name\": \"%s\", ", entry->name);
         if (nb_params > 1 || trusty_bench_nb_cpu > 1) {
             trusty_unittest_printf("\"param_id\": %zu, ", entry->param_idx);
-            if (trusty_bench_get_param_name_cb) {
+            if (entry->param_name_cb) {
+                entry->param_name_cb(buf, sizeof(buf), entry->param_idx);
+                trusty_unittest_printf("\"param_name\": \"%s\", ", buf);
+            } else if (trusty_bench_get_param_name_cb) {
                 trusty_bench_get_param_name_cb(buf, sizeof(buf),
                                                entry->param_idx);
                 trusty_unittest_printf("\"param_name\": \"%s\", ", buf);
