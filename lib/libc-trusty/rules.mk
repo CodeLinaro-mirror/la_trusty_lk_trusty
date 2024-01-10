@@ -32,15 +32,6 @@ ifndef WITH_CUSTOM_MALLOC
 MODULE_DEPS += lib/heap
 endif
 
-# Generate a random 32-bit seed for the RNG
-KERNEL_LIBC_RANDSEED_HEX := $(shell xxd -l4 -g0 -p /dev/urandom)
-KERNEL_LIBC_RANDSEED := 0x$(KERNEL_LIBC_RANDSEED_HEX)U
-
-MODULE_DEFINES += \
-	KERNEL_LIBC_RANDSEED=$(KERNEL_LIBC_RANDSEED) \
-
-$(info KERNEL_LIBC_RANDSEED = $(KERNEL_LIBC_RANDSEED))
-
 # Clang currently generates incorrect code when it simplifies calls to libc
 # and then inlines them.  The simplification pass does not set a calling
 # convention on the new call, leading to problems when inlining.
@@ -115,7 +106,6 @@ MODULE_SRCS := \
 	$(LK_DIR)/lib/libc/eabi_unwind_stubs.c \
 	$(LK_DIR)/lib/libc/io_handle.c \
 	$(LK_DIR)/lib/libc/printf.c \
-	$(LK_DIR)/lib/libc/rand.c \
 	$(LK_DIR)/lib/libc/stdio.c \
 	$(LK_DIR)/lib/libc/strtol.c \
 	$(LK_DIR)/lib/libc/strtoll.c \
@@ -125,6 +115,9 @@ MODULE_SRCS += \
 	$(LIBC_TRUSTY_DIR)/locale_stubs.c \
 	$(LK_DIR)/lib/libc/atexit.c \
 	$(LK_DIR)/lib/libc/pure_virtual.cpp
+
+MODULE_DEPS += \
+	$(LK_DIR)/lib/libc/rand
 
 # These stubs are only needed because binder uses libutils which uses pthreads mutex directly
 MODULE_SRCS += \
