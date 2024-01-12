@@ -30,6 +30,7 @@
 # HOST_LIB_NAME : name of the library (required)
 # HOST_LIB_SRCS : list of source files (required)
 # HOST_LIB_FLAGS : list of flags for the compiler
+# HOST_LIB_VARIANT : suffix for the host lib to support build variants
 # HOST_INCLUDE_DIRS : list of include directories that all of the host tool/test depends on
 
 # output
@@ -44,16 +45,22 @@ ifeq ($(HOST_LIB_SRCS), )
 $(error HOST_LIB_SRCS must be specified)
 endif
 
-HOST_LIB_ARCHIVE := $(BUILDDIR)/host_libs/lib$(HOST_LIB_NAME).a
+# Build a static archive variant if requested
+ifeq (true, $(call TOBOOL,$(HOST_STATIC_LINK)))
+HOST_LIB_FLAGS += -static
+HOST_LIB_VARIANT += -static
+endif
+
+HOST_LIB_ARCHIVE := $(BUILDDIR)/host_libs/lib$(HOST_LIB_NAME)$(HOST_LIB_VARIANT).a
 
 # Guard against multiple rules for the same targets which produces make warnings
-ifndef HEADER_GUARD_HOST_LIB_$(BUILDDIR)_$(HOST_LIB_NAME)
-HEADER_GUARD_HOST_LIB_$(BUILDDIR)_$(HOST_LIB_NAME):=1
+ifndef HEADER_GUARD_HOST_LIB_$(BUILDDIR)_$(HOST_LIB_NAME)_$(HOST_LIB_VARIANT)
+HEADER_GUARD_HOST_LIB_$(BUILDDIR)_$(HOST_LIB_NAME)_$(HOST_LIB_VARIANT):=1
 
 # Compile library sources.
 GENERIC_CC := $(HOST_CC)
 GENERIC_SRCS := $(HOST_LIB_SRCS)
-GENERIC_OBJ_DIR := $(BUILDDIR)/host_libs/obj/$(HOST_LIB_NAME)
+GENERIC_OBJ_DIR := $(BUILDDIR)/host_libs/obj/$(HOST_LIB_NAME)$(HOST_LIB_VARIANT)
 GENERIC_FLAGS := -O1 -g -Wall -Wextra -Wno-unused-parameter -Werror $(HOST_SANITIZER_FLAGS) $(HOST_LIB_FLAGS) $(addprefix -I, $(HOST_INCLUDE_DIRS))
 GENERIC_CFLAGS := -std=c11 -D_POSIX_C_SOURCE=200809 -Wno-missing-field-initializers
 GENERIC_CPPFLAGS := -std=c++20 $(HOST_LIBCXX_CPPFLAGS)
@@ -72,6 +79,7 @@ HOST_LIB_ARCHIVES += $(HOST_LIB_ARCHIVE)
 HOST_LIB_NAME :=
 HOST_LIB_SRCS :=
 HOST_LIB_FLAGS :=
+HOST_LIB_VARIANT :=
 # cleanup internal variables
 HOST_LIB_ARCHIVE :=
 GENERIC_OBJS :=

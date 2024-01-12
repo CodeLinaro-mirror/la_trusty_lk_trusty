@@ -31,6 +31,7 @@
 # HOST_DEPS : list of libraries to build and link against. Recursive
 #             dependencies are not supported.
 # HOST_SRCDEPS : extra source dependencies
+# HOST_STATIC_LINK : statically link the host tool
 # HOST_COVERAGE_ENABLED : true/false enable LLVM Source-based code coverage
 
 # Validate arguments.
@@ -43,8 +44,15 @@ $(error HOST_SRCS must be specified)
 endif
 
 HOST_CC := $(CLANG_BINDIR)/clang
-# ASAN is not compatable with GDB.
+
+ifeq (false, $(call TOBOOL,$(HOST_STATIC_LINK)))
+# ASAN is not compatible with GDB or static linking.
 HOST_SANITIZER_FLAGS := -fsanitize=address -fno-omit-frame-pointer
+else
+HOST_FLAGS += -static
+HOST_LDFLAGS += -static
+HOST_SANITIZER_FLAGS :=
+endif
 
 # We should use the prebuilt linker rather than the host linker
 HOST_LDFLAGS += -B$(CLANG_BINDIR) -fuse-ld=lld
@@ -113,6 +121,7 @@ HOST_LDFLAGS :=
 HOST_LIBS :=
 HOST_DEPS :=
 HOST_SRCDEPS :=
+HOST_STATIC_LINK :=
 # Cleanup internal
 HOST_CC :=
 HOST_SANITIZER_FLAGS :=
