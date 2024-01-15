@@ -68,7 +68,7 @@ include make/generic_compile.mk
 
 # Build static library
 $(HOST_LIB_ARCHIVE): $(GENERIC_OBJS)
-	@echo linking $@
+	@echo aring $@
 	@$(MKDIR)
 	$(NOECHO)$(AR) crs $@ $^
 

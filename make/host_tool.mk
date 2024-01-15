@@ -52,6 +52,9 @@ else
 HOST_FLAGS += -static
 HOST_LDFLAGS += -static
 HOST_SANITIZER_FLAGS :=
+# b/319927400: There is a bug that causes a linker conflict if pthread is
+# linked _after_ libc.  Add pthread explicitly to avoid this possibility.
+HOST_LDFLAGS += -lpthread
 endif
 
 # We should use the prebuilt linker rather than the host linker
