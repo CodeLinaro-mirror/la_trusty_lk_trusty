@@ -102,16 +102,19 @@ GENERIC_FLAGS := -O1 -g -Wall -Wextra -Wno-unused-parameter -Werror $(HOST_SANIT
 GENERIC_CFLAGS := -std=c11 -D_POSIX_C_SOURCE=200809 -Wno-missing-field-initializers
 GENERIC_CPPFLAGS := -std=c++20 $(HOST_LIBCXX_CPPFLAGS)
 GENERIC_SRCDEPS := $(HOST_SRCDEPS)
+GENERIC_LOG_NAME := $(HOST_TOOL_NAME)
 include make/generic_compile.mk
 
 # Link
 HOST_TOOL_BIN := $(BUILDDIR)/host_tools/$(HOST_TOOL_NAME)
 $(HOST_TOOL_BIN): CC := $(HOST_CC)
 $(HOST_TOOL_BIN): LDFLAGS := -g $(HOST_SANITIZER_FLAGS) $(HOST_LDFLAGS) $(HOST_LIBCXX_LDFLAGS) $(addprefix -l, $(HOST_LIBS))
+$(HOST_TOOL_BIN): HOST_TOOL_NAME := $(HOST_TOOL_NAME)
 $(HOST_TOOL_BIN): $(GENERIC_OBJS) $(HOST_LIB_ARCHIVES)
-	@echo linking $@
+	@$(call ECHO,$(HOST_TOOL_NAME),linking,$@)
 	@$(MKDIR)
 	$(NOECHO)$(CC) $^ $(LDFLAGS) -o $@
+	@$(call ECHO_DONE_SILENT,$(HOST_TOOL_NAME),linking,$@)
 
 EXTRA_BUILDDEPS += $(HOST_TOOL_BIN)
 

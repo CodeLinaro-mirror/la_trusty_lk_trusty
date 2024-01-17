@@ -42,7 +42,7 @@
 #                               still allow overriding via environment variable.
 #
 
-$(info Include Trusty user tasks support)
+$(call LOG,Include Trusty user tasks support)
 
 TRUSTY_APP_DIR := $(GET_LOCAL_DIR)
 
@@ -250,6 +250,8 @@ TRUSTY_APP_BASE_LDFLAGS += -L$(TRUSTY_SDK_LIB_DIR)
 # Rules are the first time a library is required, so libraries may already be
 # processed before we get to them in the list of SDK libraries.
 #
+$(call LOG,Generate build rules for SDK libraries)
+
 $(foreach lib,$(TRUSTY_SDK_MODULES),\
 	$(if $(_MODULES_$(lib)),,$(eval $(call trusty-build-rule,$(lib)))))
 
@@ -272,6 +274,8 @@ $(TRUSTY_SDK_LICENSE): $(ALL_SDK_LICENSES)
 #
 # Generate build rules for each user task
 #
+$(call LOG,Generate build rules for user tasks)
+
 $(foreach t,$(ALL_USER_TASKS),\
    $(eval $(call trusty-build-rule,$(t))))
 
@@ -296,6 +300,7 @@ $(foreach t,$(TRUSTY_PREBUILT_USER_TASKS),\
 TRUSTY_BUILTIN_USER_TASKS += $(TRUSTY_PREBUILT_USER_TASKS)
 
 # Build the SDK makefile
+$(call LOG,Build SDK makefile)
 $(eval $(call trusty-build-rule,trusty/user/base/sdk))
 
 # Ensure that includes and libs are installed
@@ -312,6 +317,7 @@ else # TRUSTY_APPLOADER_ENABLED
 #
 # Generate loadable application packages
 #
+$(call LOG,Generate loadable application packages)
 define loadable-app-build-rule
 $(eval APP_NAME := $(notdir $(1)))\
 $(eval APP_TOP_MODULE := $(1))\
@@ -325,6 +331,7 @@ TRUSTY_LOADABLE_USER_TASKS := $(sort $(TRUSTY_LOADABLE_USER_TASKS))
 #
 # Generate build rules for each application
 #
+$(call LOG,Generate loadable apps build rules)
 $(foreach t,$(TRUSTY_LOADABLE_USER_TASKS),\
    $(call loadable-app-build-rule,$(t)))
 
@@ -341,6 +348,7 @@ TRUSTY_USER_TESTS := $(sort \
 #
 # Generate build rules for test application
 #
+$(call LOG,Generate test apps build rules)
 $(foreach t,$(TRUSTY_USER_TESTS),\
    $(call loadable-app-build-rule,$(t)))
 
@@ -356,10 +364,10 @@ $(TEST_PACKAGE_ZIP): BUILDDIR := $(BUILDDIR)
 $(TEST_PACKAGE_ZIP_ARGS): TEST_PACKAGE_ZIP_ARGS := $(TEST_PACKAGE_ZIP_ARGS)
 $(TEST_PACKAGE_ZIP): $(TRUSTY_LOADABLE_TEST_APPS)
 	@$(MKDIR)
-	@echo Creating Trusty test archive package
-	@echo "$^"
+	@$(call ECHO,KERNEL,creating Trusty test archive package,$^)
 	$(NOECHO)rm -f $@
 	$(NOECHO)(cd $(BUILDDIR) && zip $(TEST_PACKAGE_ZIP_ARGS)  $@ $(subst $(BUILDDIR)/,,$^))
+	@$(call ECHO_DONE_SILENT,KERNEL,creating Trusty test archive package,$^)
 
 EXTRA_BUILDDEPS += $(TEST_PACKAGE_ZIP)
 
@@ -413,10 +421,12 @@ $(BUILTIN_TASK_OBJS): CC := $(CC)
 $(BUILTIN_TASK_OBJS): GLOBAL_COMPILEFLAGS := $(GLOBAL_COMPILEFLAGS)
 $(BUILTIN_TASK_OBJS): ARCH_COMPILEFLAGS := $(ARCH_$(ARCH)_COMPILEFLAGS)
 $(BUILTIN_TASK_OBJS): USER_TASK_OBJ_ASM:=$(TRUSTY_APP_DIR)/appobj.S
+$(BUILTIN_TASK_OBJS): LOG_NAME:=$(TRUSTY_APP_DIR)
 $(BUILTIN_TASK_OBJS): %.o: %.elf %.manifest $(USER_TASK_OBJ_ASM)
 	@$(MKDIR)
-	@echo converting $< to $@
+	@$(call ECHO,$(LOG_NAME),converting,$< to $@)
 	$(NOECHO)$(CC) -DUSER_TASK_ELF=\"$<\" -DMANIFEST_DATA=\"$(word 2,$^)\" $(GLOBAL_COMPILEFLAGS) $(ARCH_COMPILEFLAGS) -c $(USER_TASK_OBJ_ASM) -o $@
+	@$(call ECHO_DONE_SILENT,$(LOG_NAME),converting,$< to $@)
 
 EXTRA_OBJS += $(BUILTIN_TASK_OBJS)
 
