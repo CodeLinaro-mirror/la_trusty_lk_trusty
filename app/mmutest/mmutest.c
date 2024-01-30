@@ -677,10 +677,11 @@ TEST(mmutest, DISABLED_ON_ARM_NAME(rodata_ro)) {
 
 TEST(mmutest, pan) {
     if (!mmutest_arch_pan_supported()) {
-        trusty_unittest_printf("[  SKIPPED ] PAN is not supported\n");
-        return;
+        trusty_unittest_printf("[   INFO   ] PAN is not supported\n");
+        GTEST_SKIP();
     }
     EXPECT_EQ(true, mmutest_arch_pan_enabled());
+test_abort:;
 }
 
 TEST(mmutest, store_kernel) {
