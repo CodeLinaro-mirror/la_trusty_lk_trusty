@@ -53,10 +53,12 @@ INITIAL_APP := $(patsubst %.elf,%.app.initial,$(APP_ELF))
 LOADABLE_APP := $(patsubst %.elf,%.app,$(APP_ELF))
 
 $(INITIAL_APP): LOADABLE_APP_TOOL := $(LOADABLE_APP_TOOL)
+$(INITIAL_APP): LOG_NAME := $(APP_TOP_MODULE)
 $(INITIAL_APP): $(APP_ELF) $(APP_MANIFEST) $(LOADABLE_APP_TOOL)
 	@$(MKDIR)
-	@echo building $@ from $<
+	@$(call ECHO,$(LOG_NAME),building app,$@)
 	$(NOECHO)$(LOADABLE_APP_TOOL) -m build $@ $< $(word 2,$^)
+	@$(call ECHO_DONE_SILENT,$(LOG_NAME),building app,$@)
 
 ifneq ($(APPLOADER_ENCRYPT_KEY_ID_FOR_$(APP_TOP_MODULE)),)
 APP_ENCRYPT_KEY_ID := $(APPLOADER_ENCRYPT_KEY_ID_FOR_$(APP_TOP_MODULE))
@@ -69,11 +71,13 @@ ENCRYPTED_APP := $(patsubst %.elf,%.app.encrypted,$(APP_ELF))
 $(ENCRYPTED_APP): LOADABLE_APP_TOOL := $(LOADABLE_APP_TOOL)
 $(ENCRYPTED_APP): APP_ENCRYPT_KEY_FILE := $(APP_ENCRYPT_KEY_FILE)
 $(ENCRYPTED_APP): APP_ENCRYPT_KEY_ID := $(APP_ENCRYPT_KEY_ID)
+$(ENCRYPTED_APP): LOG_NAME := $(APP_TOP_MODULE)
 $(ENCRYPTED_APP): $(INITIAL_APP) $(APP_ENCRYPT_KEY_FILE) $(LOADABLE_APP_TOOL)
 	@$(MKDIR)
-	@echo building $@ from $<
+	@$(call ECHO,$(LOG_NAME),building app,$@)
 	$(NOECHO)$(LOADABLE_APP_TOOL) -m encrypt $@ $< \
 		$(APP_ENCRYPT_KEY_FILE) $(APP_ENCRYPT_KEY_ID)
+	@$(call ECHO_DONE_SILENT,$(LOG_NAME),building app,$@)
 
 UNSIGNED_APP := $(ENCRYPTED_APP)
 else
@@ -96,20 +100,24 @@ ifneq ($(APP_SIGN_KEY_FILE),)
 $(LOADABLE_APP): LOADABLE_APP_TOOL := $(LOADABLE_APP_TOOL)
 $(LOADABLE_APP): APP_SIGN_KEY_FILE := $(APP_SIGN_KEY_FILE)
 $(LOADABLE_APP): APP_SIGN_KEY_ID := $(APP_SIGN_KEY_ID)
+$(LOADABLE_APP): LOG_NAME := $(APP_TOP_MODULE)
 $(LOADABLE_APP): $(UNSIGNED_APP) $(APP_SIGN_KEY_FILE) $(LOADABLE_APP_TOOL)
 	@$(MKDIR)
-	@echo building $@ from $<
+	@$(call ECHO,$(LOG_NAME),building app,$@)
 	$(NOECHO)$(LOADABLE_APP_TOOL) -m sign $@ $< \
 		$(APP_SIGN_KEY_FILE) $(APP_SIGN_KEY_ID)
+	@$(call ECHO_DONE_SILENT,$(LOG_NAME),building app,$@)
 else
 # If we don't have a signature file, just use the unsigned file as the output
 # This is needed because modules that import loadable apps, e.g.,
 # app-mgmt-test, need the app files to exist
 # Note: apploader will refuse to load the unsigned application
+$(LOADABLE_APP): LOG_NAME := $(APP_TOP_MODULE)
 $(LOADABLE_APP): $(UNSIGNED_APP)
 	@$(MKDIR)
-	@echo copying $< to $@
+	@$(call ECHO,$(LOG_NAME),building app,$@)
 	@cp $< $@
+	@$(call ECHO_DONE_SILENT,$(LOG_NAME),building app,$@)
 
 $(warning Loadable application is not signed: $(LOADABLE_APP))
 endif
