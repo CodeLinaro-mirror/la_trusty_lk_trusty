@@ -166,7 +166,7 @@ static long memlog_add(ext_mem_client_id_t client_id,
     status_t result;
     struct log_rb* rb;
 
-    if (!IS_PAGE_ALIGNED(sz)) {
+    if (!IS_PAGE_ALIGNED(sz) || sz == 0) {
         return SM_ERR_INVALID_PARAMETERS;
     }
 
