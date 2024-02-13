@@ -42,7 +42,7 @@
 #                               still allow overriding via environment variable.
 #
 
-$(call LOG,Include Trusty user tasks support)
+$(call INFO_LOG,Include Trusty user tasks support)
 
 TRUSTY_APP_DIR := $(GET_LOCAL_DIR)
 
@@ -250,7 +250,7 @@ TRUSTY_APP_BASE_LDFLAGS += -L$(TRUSTY_SDK_LIB_DIR)
 # Rules are the first time a library is required, so libraries may already be
 # processed before we get to them in the list of SDK libraries.
 #
-$(call LOG,Generate build rules for SDK libraries)
+$(call INFO_LOG,Generate build rules for SDK libraries)
 
 $(foreach lib,$(TRUSTY_SDK_MODULES),\
 	$(if $(_MODULES_$(lib)),,$(eval $(call trusty-build-rule,$(lib)))))
@@ -274,7 +274,7 @@ $(TRUSTY_SDK_LICENSE): $(ALL_SDK_LICENSES)
 #
 # Generate build rules for each user task
 #
-$(call LOG,Generate build rules for user tasks)
+$(call INFO_LOG,Generate build rules for user tasks)
 
 $(foreach t,$(ALL_USER_TASKS),\
    $(eval $(call trusty-build-rule,$(t))))
@@ -300,7 +300,7 @@ $(foreach t,$(TRUSTY_PREBUILT_USER_TASKS),\
 TRUSTY_BUILTIN_USER_TASKS += $(TRUSTY_PREBUILT_USER_TASKS)
 
 # Build the SDK makefile
-$(call LOG,Build SDK makefile)
+$(call INFO_LOG,Build SDK makefile)
 $(eval $(call trusty-build-rule,trusty/user/base/sdk))
 
 # Ensure that includes and libs are installed
@@ -317,7 +317,7 @@ else # TRUSTY_APPLOADER_ENABLED
 #
 # Generate loadable application packages
 #
-$(call LOG,Generate loadable application packages)
+$(call INFO_LOG,Generate loadable application packages)
 define loadable-app-build-rule
 $(eval APP_NAME := $(notdir $(1)))\
 $(eval APP_TOP_MODULE := $(1))\
@@ -331,7 +331,7 @@ TRUSTY_LOADABLE_USER_TASKS := $(sort $(TRUSTY_LOADABLE_USER_TASKS))
 #
 # Generate build rules for each application
 #
-$(call LOG,Generate loadable apps build rules)
+$(call INFO_LOG,Generate loadable apps build rules)
 $(foreach t,$(TRUSTY_LOADABLE_USER_TASKS),\
    $(call loadable-app-build-rule,$(t)))
 
@@ -348,7 +348,7 @@ TRUSTY_USER_TESTS := $(sort \
 #
 # Generate build rules for test application
 #
-$(call LOG,Generate test apps build rules)
+$(call INFO_LOG,Generate test apps build rules)
 $(foreach t,$(TRUSTY_USER_TESTS),\
    $(call loadable-app-build-rule,$(t)))
 
