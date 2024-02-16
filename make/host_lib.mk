@@ -64,13 +64,16 @@ GENERIC_OBJ_DIR := $(BUILDDIR)/host_libs/obj/$(HOST_LIB_NAME)$(HOST_LIB_VARIANT)
 GENERIC_FLAGS := -O1 -g -Wall -Wextra -Wno-unused-parameter -Werror $(HOST_SANITIZER_FLAGS) $(HOST_LIB_FLAGS) $(addprefix -I, $(HOST_INCLUDE_DIRS))
 GENERIC_CFLAGS := -std=c11 -D_POSIX_C_SOURCE=200809 -Wno-missing-field-initializers
 GENERIC_CPPFLAGS := -std=c++20 $(HOST_LIBCXX_CPPFLAGS)
+GENERIC_LOG_NAME := $(HOST_LIB_NAME)
 include make/generic_compile.mk
 
 # Build static library
+$(HOST_LIB_ARCHIVE): HOST_LIB_NAME := $(HOST_LIB_NAME)
 $(HOST_LIB_ARCHIVE): $(GENERIC_OBJS)
-	@echo aring $@
+	@$(call ECHO,$(HOST_LIB_NAME),aring,$@)
 	@$(MKDIR)
 	$(NOECHO)$(AR) crs $@ $^
+	@$(call ECHO_DONE_SILENT,$(HOST_LIB_NAME),aring,$@)
 
 endif
 HOST_LIB_ARCHIVES += $(HOST_LIB_ARCHIVE)
