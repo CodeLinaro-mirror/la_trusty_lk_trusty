@@ -277,7 +277,11 @@ static inline void trusty_bench_print_col_stat(size_t sz,
 
         trusty_bench_get_formatted_value_cb(buffer, sizeof(buffer), val,
                                             metric_name);
-        trusty_unittest_printf("%*s|", (int)sz, buffer);
+        if (trusty_bench_validate_numeric(buffer)) {
+            trusty_unittest_printf("%*s|", (int)sz, buffer);
+        } else {
+            trusty_unittest_printf("%*s|", (int)sz, "");
+        }
     }
 }
 
