@@ -29,10 +29,12 @@
 static size_t trusty_bench_max_column_width;
 
 /* Max Width ever needed for a metric cell in the table */
-static size_t trusty_bench_max_metric_name_width;
+static size_t trusty_bench_max_metric_name_width =
+        6 /* strlen("Metric") is the minimum needed*/;
 
 /* Max Width ever needed for a Param cell in the table */
-static size_t trusty_bench_max_param_name_width;
+static size_t trusty_bench_max_param_name_width =
+        5 /* strlen("Param") is the minimum needed*/;
 
 /* Max Width ever needed for a Metric Value cell in the table */
 static size_t trusty_bench_max_metric_digit_width;
