@@ -50,6 +50,7 @@
  *  - Will cancel execution of the next BENCH body if any ASSERT_<op> fails.
  *    Test will be considered failed.
  *  - All ASSERT_<op> macros from trusty_unittest can be used
+ *  - GTEST_SKIP() maybe be called to skip the benchmark run.
  *
  * BENCH_TEARDOWN(suite_name)
  * {
@@ -440,7 +441,10 @@ static inline int get_extended_test_name(const char* test_name_in,
                                                                               \
         int rc = suite_name##_setup();                                        \
                                                                               \
-        if (rc != NO_ERROR) {                                                 \
+        if (_test_context.skipped) {                                          \
+            trusty_unittest_print_status(" SKIPPED");                         \
+            continue;                                                         \
+        } else if (rc != NO_ERROR) {                                          \
             TLOGE("ERROR %d during benchmark setup\n", rc);                   \
             _test_context.all_ok = false;                                     \
             _test_context.tests_failed++;                                     \
@@ -465,7 +469,7 @@ static inline int get_extended_test_name(const char* test_name_in,
         bench_state.last_bench_body_duration = end_time - start_time;         \
         if (overhead >= bench_state.last_bench_body_duration) {               \
             TLOGE("Benchmark internal function is too fast %" PRId64          \
-                  "ns, while the benchmark overhead is %" PRId64 "ns.",       \
+                  "ns, while the benchmark overhead is %" PRId64 "ns.\n",     \
                   overhead, bench_state.last_bench_body_duration);            \
         }                                                                     \
                                                                               \
