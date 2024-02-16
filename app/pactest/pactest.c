@@ -134,8 +134,8 @@ static const char* get_pac_features(uint8_t nibble) {
 
 TEST(pactest, pauth_supported) {
     if (!arch_pac_address_supported()) {
-        trusty_unittest_printf("[  SKIPPED ] PAuth is not supported\n");
-        return;
+        trusty_unittest_printf("[   INFO   ] PAuth is not supported\n");
+        GTEST_SKIP();
     }
 
     const uint64_t isar1 = ARM64_READ_SYSREG(id_aa64isar1_el1);
@@ -169,6 +169,7 @@ TEST(pactest, pauth_supported) {
     /* Log the support in case later trying to debug a test */
     trusty_unittest_printf("[   INFO   ] algo: %s\n", algo);
     trusty_unittest_printf("[   INFO   ] feat: %s%s\n", features, cpf);
+test_abort:;
 }
 
 TEST(pactest, fpac_supported) {
@@ -176,12 +177,13 @@ TEST(pactest, fpac_supported) {
     int rc;
 
     if (!arch_pac_exception_supported()) {
-        trusty_unittest_printf("[  SKIPPED ] FPAC is not supported\n");
-        return;
+        trusty_unittest_printf("[   INFO   ] FPAC is not supported\n");
+        GTEST_SKIP();
     }
 
     rc = pactest_autia(PACTEST_TT0_ADDRESS, PACTEST_MODIFIER, &val);
     EXPECT_EQ(rc, ERR_FAULT);
+test_abort:;
 }
 
 TEST(pactest, enabled) {
@@ -197,8 +199,7 @@ TEST(pactest, enabled) {
 
 TEST(pactest, keys) {
     if (!arch_pac_address_supported()) {
-        trusty_unittest_printf("[  SKIPPED ] PAuth is not supported\n");
-        return;
+        GTEST_SKIP();
     }
 
     const struct packeys* thread_keys = &get_current_thread()->arch.packeys;
@@ -216,6 +217,7 @@ TEST(pactest, keys) {
     EXPECT_NE(UINT64_MAX, keyi_hi);
     EXPECT_NE(0, keyi_lo);
     EXPECT_NE(0, keyi_hi);
+test_abort:;
 }
 
 typedef struct {
@@ -268,8 +270,7 @@ INSTANTIATE_TEST_SUITE_P(pac,
 
 TEST_P(pactest, instr) {
     if (!arch_pac_address_supported()) {
-        trusty_unittest_printf("[  SKIPPED ] PAuth is not supported\n");
-        return;
+        GTEST_SKIP();
     }
 
     const uint64_t test_address = _state->translation_table
@@ -316,12 +317,12 @@ TEST_P(pactest, instr) {
         EXPECT_EQ(rc, 0)
         EXPECT_EQ(test_address, address);
     }
+test_abort:;
 }
 
 TEST_P(pactest, pac_length) {
     if (!arch_pac_address_supported()) {
-        trusty_unittest_printf("[  SKIPPED ] PAuth is not supported\n");
-        return;
+        GTEST_SKIP();
     }
 
     uint8_t top = 0, bot = 64;
