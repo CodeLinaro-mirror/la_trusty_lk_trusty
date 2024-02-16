@@ -27,7 +27,7 @@ MODULE_SRCS += \
 	$(LOCAL_DIR)/metrics.c \
 
 MODULE_DEPS += \
-	external/lk/lib/dpc \
+	$(LKROOT)/lib/dpc \
 	trusty/kernel/lib/trusty \
 	trusty/user/base/interface/metrics/ \
 
