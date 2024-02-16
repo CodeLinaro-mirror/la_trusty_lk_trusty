@@ -97,7 +97,11 @@ static inline void trusty_bench_print_title(const char* suite,
                                             const char* param) {
     char buffer[64];
 
-    snprintf(buffer, sizeof(buffer), "RUNNING %s_%s_%s", suite, bench, param);
+    int nb_chars =
+            snprintf(buffer, sizeof(buffer), "RUNNING %s_%s", suite, bench);
+    if (*param != '\0' && nb_chars < (int)sizeof(buffer)) {
+        snprintf(buffer + nb_chars, sizeof(buffer) - nb_chars, "_%s", param);
+    }
     trusty_bench_print_border(BENCH_TITLE_WIDTH);
     trusty_bench_center_print(BENCH_TITLE_WIDTH - 1, buffer);
     trusty_unittest_printf("|\n");
