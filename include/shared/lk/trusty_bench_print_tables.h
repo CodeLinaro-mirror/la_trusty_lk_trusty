@@ -179,7 +179,7 @@ static inline void trusty_bench_compute_widths(struct list_node* metric_list,
         /* First must be bigger than the size of the param header if any */
         size_t column_width = 0;
 
-        if (nb_params > 1) {
+        if (nb_params > 1 || trusty_bench_nb_cpu > 1) {
             if (trusty_bench_get_param_name_cb) {
                 trusty_bench_get_param_name_cb(buf, sizeof(buf),
                                                entry->param_idx);
@@ -333,7 +333,7 @@ static inline void trusty_bench_print_horizontal_metric_list(
     trusty_bench_print_border(trusty_bench_table_total_width);
     trusty_bench_print_header(metric_list);
     trusty_bench_print_border(trusty_bench_table_total_width);
-    if (nb_params > 1) {
+    if (nb_params > 1 || trusty_bench_nb_cpu > 1) {
         trusty_bench_print_params(metric_list);
         trusty_bench_print_border(trusty_bench_table_total_width);
     }
@@ -366,14 +366,14 @@ static inline void trusty_bench_print_vertical_metric_list(
                    4 * trusty_bench_max_metric_digit_width + 6;
 
     /* Need one column for params? */
-    if (nb_params > 1) {
+    if (nb_params > 1 || trusty_bench_nb_cpu > 1) {
         width += trusty_bench_max_param_name_width + 1;
     }
     trusty_bench_print_border(width);
     trusty_unittest_printf("|");
     trusty_bench_print_col_header(trusty_bench_max_metric_name_width, "Metric",
                                   false);
-    if (nb_params > 1) {
+    if (nb_params > 1 || trusty_bench_nb_cpu > 1) {
         trusty_bench_print_col_header(trusty_bench_max_param_name_width,
                                       "Param", false);
     }
@@ -398,7 +398,7 @@ static inline void trusty_bench_print_vertical_metric_list(
         trusty_unittest_printf("|");
         trusty_bench_print_col_header(trusty_bench_max_metric_name_width,
                                       entry->name, false);
-        if (nb_params > 1) {
+        if (nb_params > 1 || trusty_bench_nb_cpu > 1) {
             char buf[BENCH_MAX_COL_SIZE];
 
             if (trusty_bench_get_param_name_cb) {

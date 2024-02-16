@@ -37,9 +37,6 @@
 #define PACKBENCH_STR_REP8(s) PACKBENCH_STR_REP4(s) PACKBENCH_STR_REP4(s)
 #define PACKBENCH_STR_REP16(s) PACKBENCH_STR_REP8(s) PACKBENCH_STR_REP8(s)
 
-/* See b/315446015 */
-int cpu[1];
-
 BENCH_SETUP(pac) {
     return NO_ERROR;
 }
@@ -53,7 +50,7 @@ BENCH_TEARDOWN(pac) {}
  * the instruction functional, though this benchmark does not test the
  * instruction - see pactest instead.
  */
-BENCH_ALL_CPU(pac, pacia, RUNS, cpu) {
+BENCH_ALL_CPU(pac, pacia, RUNS) {
     uint64_t val = 0;
 
     for (uint64_t i = 0; i < LOOPS; i++) {
@@ -85,7 +82,7 @@ BENCH_RESULT(pac, pacia, instructions) {
  * Note we cannot test AUTIA alone since it may generate an exception if it
  * fails.
  */
-BENCH_ALL_CPU(pac, pacautia, RUNS, cpu) {
+BENCH_ALL_CPU(pac, pacautia, RUNS) {
     uint64_t val = 0;
 
     for (uint64_t i = 0; i < LOOPS; i++) {
@@ -116,7 +113,7 @@ BENCH_RESULT(pac, pacautia, instructions) {
  * the instruction functional, though this benchmark does not test the
  * instruction - see pactest instead.
  */
-BENCH_ALL_CPU(pac, pacib, RUNS, cpu) {
+BENCH_ALL_CPU(pac, pacib, RUNS) {
     uint64_t val = 0;
 
     for (uint64_t i = 0; i < LOOPS; i++) {
@@ -146,7 +143,7 @@ BENCH_RESULT(pac, pacib, instructions) {
  * Even if PAC is supported by the hardware, Trusty doesn't use or enable this
  * key.
  */
-BENCH_ALL_CPU(pac, pacautib, RUNS, cpu) {
+BENCH_ALL_CPU(pac, pacautib, RUNS) {
     uint64_t val = 0;
 
     for (uint64_t i = 0; i < LOOPS; i++) {
@@ -175,7 +172,7 @@ BENCH_RESULT(pac, pacautib, instructions) {
 /*
  * Simple arithmetic instruction test.
  */
-BENCH_ALL_CPU(pac, add, RUNS, cpu) {
+BENCH_ALL_CPU(pac, add, RUNS) {
     uint64_t val = 0;
 
     for (uint64_t i = 0; i < EXTRA_LOOPS; i++) {
@@ -203,7 +200,7 @@ BENCH_RESULT(pac, add, instructions) {
 /*
  * NOP instruction test.
  */
-BENCH_ALL_CPU(pac, nop, RUNS, cpu) {
+BENCH_ALL_CPU(pac, nop, RUNS) {
     for (uint64_t i = 0; i < EXTRA_LOOPS; i++) {
         __asm__ volatile(PACKBENCH_STR_REP16(PACBENCH_NOP_INSTR));
     }
