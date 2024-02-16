@@ -396,7 +396,7 @@ static int kern_msg_read_locked(struct ipc_msg_queue* mq,
                                 int32_t msg_id,
                                 uint32_t offset,
                                 struct ipc_msg_kern* kmsg) {
-    int ret;
+    int ret = 0;
     struct msg_item* item;
 
     item = msg_check_read_item(mq, msg_id, offset);
@@ -406,10 +406,12 @@ static int kern_msg_read_locked(struct ipc_msg_queue* mq,
     const uint8_t* buf = msg_queue_get_buf(mq, item) + offset;
     size_t bytes_left = item->len - offset;
 
-    ret = membuf_to_kern_iovec((const struct iovec_kern*)kmsg->iov,
-                               kmsg->num_iov, buf, bytes_left);
-    if (ret < 0)
-        return ret;
+    if (likely(kmsg->num_iov)) {
+        ret = membuf_to_kern_iovec((const struct iovec_kern*)kmsg->iov,
+                                   kmsg->num_iov, buf, bytes_left);
+        if (ret < 0)
+            return ret;
+    }
 
     uint hcnt = MIN(kmsg->num_handles, item->num_handles);
     for (uint i = 0; i < hcnt; i++) {
