@@ -180,7 +180,9 @@ static inline void trusty_bench_compute_widths(struct list_node* metric_list,
         size_t column_width = 0;
 
         if (nb_params > 1 || trusty_bench_nb_cpu > 1) {
-            if (trusty_bench_get_param_name_cb) {
+            if (entry->param_name_cb) {
+                entry->param_name_cb(buf, sizeof(buf), entry->param_idx);
+            } else if (trusty_bench_get_param_name_cb) {
                 trusty_bench_get_param_name_cb(buf, sizeof(buf),
                                                entry->param_idx);
             } else {
@@ -250,7 +252,9 @@ static inline void trusty_bench_print_params(struct list_node* metric_list) {
                          node) {
         char buf[BENCH_MAX_COL_SIZE];
 
-        if (trusty_bench_get_param_name_cb) {
+        if (entry->param_name_cb) {
+            entry->param_name_cb(buf, sizeof(buf), entry->param_idx);
+        } else if (trusty_bench_get_param_name_cb) {
             trusty_bench_get_param_name_cb(buf, sizeof(buf), entry->param_idx);
         } else {
             snprintf(buf, sizeof(buf), "%zu", entry->param_idx);
@@ -401,7 +405,9 @@ static inline void trusty_bench_print_vertical_metric_list(
         if (nb_params > 1 || trusty_bench_nb_cpu > 1) {
             char buf[BENCH_MAX_COL_SIZE];
 
-            if (trusty_bench_get_param_name_cb) {
+            if (entry->param_name_cb) {
+                entry->param_name_cb(buf, sizeof(buf), entry->param_idx);
+            } else if (trusty_bench_get_param_name_cb) {
                 trusty_bench_get_param_name_cb(buf, sizeof(buf),
                                                entry->param_idx);
             } else {

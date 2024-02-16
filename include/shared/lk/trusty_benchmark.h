@@ -141,6 +141,17 @@
 #endif
 #include <uapi/err.h>
 
+/*
+ * A few helper macros for static dispatch
+ */
+#define NB_ARGS_HELPER(_1, _2, _3, _4, _5, _6, _7, _8, N, ...) N
+#define NB_ARGS(...) NB_ARGS_HELPER(__VA_ARGS__, 8, 7, 6, 5, 4, 3, 2, 1, 0)
+
+#define CAT(a, ...) PRIMITIVE_CAT(a, __VA_ARGS__)
+#define PRIMITIVE_CAT(a, ...) a##__VA_ARGS__
+
+#define EVAL(...) __VA_ARGS__
+
 __BEGIN_CDECLS
 
 /**
@@ -328,29 +339,63 @@ static inline void trusty_bench_reset_metrics(struct list_node* metric_list,
     static void suite_name##_teardown(void)
 
 /**
- * BENCH_RESULT -       Declare a metric name for the corresponding BENCH and
- *                      declare the functions to update it after every iteration
+ * BENCH_RESULT_INNER -       Declare a metric name for the corresponding BENCH
+ * and declare the functions to update it after every iteration
  * @suite_name:         Identifier of the current suite.
  * @bench_name:         Unique identifier of the Bench in the suite.
  * @metric_name:        Name of the metric to print in the result table.
+ * @formatted_value_cb:        [optional] A callback of
+ * trusty_bench_get_formatted_value_callback_t type for formatting the result
+ * value to a string
+ * @param_name_cb:              [optional] A callback of
+ * trusty_bench_get_param_name_callback_t type for formatting the param name
  */
-#define BENCH_RESULT(suite_name, bench_name, metric_name)                        \
-    static int64_t update_##suite_name##_##bench_name##_##metric_name(void);     \
-    static struct bench_metric_list_node                                         \
-            suite_name##_##bench_name##_##metric_name##_node = {                 \
-                    .node = LIST_INITIAL_CLEARED_VALUE,                          \
-                    .metric = {0, 0, 0, {INT32_MAX, 0, 0}},                      \
-                    .name = STRINGIFY(metric_name),                              \
-                    .param_idx = 0,                                              \
-                    .bench_result =                                              \
-                            update_##suite_name##_##bench_name##_##metric_name}; \
-    __attribute__((constructor)) void                                            \
-            suite_name##_##bench_name##_##metric_name##_add(void) {              \
-        list_add_tail(&suite_name##_##bench_name##_metric_list,                  \
-                      &suite_name##_##bench_name##_##metric_name##_node.node);   \
-    }                                                                            \
-                                                                                 \
+#define BENCH_RESULT_INNER(suite_name, bench_name, metric_name,                 \
+                           formatted_value_cb_, param_name_cb_)                 \
+    static int64_t update_##suite_name##_##bench_name##_##metric_name(void);    \
+    static struct bench_metric_list_node                                        \
+            suite_name##_##bench_name##_##metric_name##_node = {                \
+                    .node = LIST_INITIAL_CLEARED_VALUE,                         \
+                    .metric = {0, 0, 0, {INT32_MAX, 0, 0}},                     \
+                    .name = STRINGIFY(metric_name),                             \
+                    .param_idx = 0,                                             \
+                    .bench_result =                                             \
+                            update_##suite_name##_##bench_name##_##metric_name, \
+                    .formatted_value_cb = formatted_value_cb_,                  \
+                    .param_name_cb = param_name_cb_};                           \
+    __attribute__((constructor)) void                                           \
+            suite_name##_##bench_name##_##metric_name##_add(void) {             \
+        list_add_tail(&suite_name##_##bench_name##_metric_list,                 \
+                      &suite_name##_##bench_name##_##metric_name##_node.node);  \
+    }                                                                           \
+                                                                                \
     static int64_t update_##suite_name##_##bench_name##_##metric_name(void)
+
+/* Dispatch Mechanics for BENCH_RESULT */
+#define BENCH_RESULT_3(suite_name, bench_name, metric_name) \
+    BENCH_RESULT_INNER(suite_name, bench_name, metric_name, 0, 0)
+#define BENCH_RESULT_4(suite_name, bench_name, metric_name, \
+                       formatted_value_cb)                  \
+    BENCH_RESULT_INNER(suite_name, bench_name, metric_name, \
+                       formatted_value_cb, 0)
+#define BENCH_RESULT_5(suite_name, bench_name, metric_name, \
+                       formatted_value_cb, param_name_cb)   \
+    BENCH_RESULT_INNER(suite_name, bench_name, metric_name, \
+                       formatted_value_cb, param_name_cb)
+
+/**
+ * BENCH_RESULT             Dispatch BENCH_RESULT Called 3, 4 or 5 parameters.
+ * @suite_name:             Identifier of the current suite.
+ * @bench_name:             Unique identifier of the Bench in the suite.
+ * @metric_name:        Name of the metric to print in the result table.
+ * @formatted_value_cb:        [optional] A callback of
+ * trusty_bench_get_formatted_value_callback_t type for formatting the result
+ * value to a string
+ * @param_name_cb:              [optional] A callback of
+ * trusty_bench_get_param_name_callback_t type for formatting the param name
+ */
+#define BENCH_RESULT(...) \
+    CAT(BENCH_RESULT_, EVAL(NB_ARGS(__VA_ARGS__)))(__VA_ARGS__)
 
 /**
  * PARAM_TEST_NODES_SIMPLE -    Create the unparameterized test node lists for
@@ -431,6 +476,8 @@ static inline struct bench_metric_list_node* set_param_metric(
             list_pool[idx].name = entry->name;
             list_pool[idx].param_idx = idx_param;
             list_pool[idx].bench_result = entry->bench_result;
+            list_pool[idx].formatted_value_cb = entry->formatted_value_cb;
+            list_pool[idx].param_name_cb = entry->param_name_cb;
             list_add_tail(parameterized_list, &(list_pool[idx].node));
             ++idx;
         }
@@ -684,17 +731,6 @@ static inline int get_extended_bench_name(const char* test_name_in,
                                                                                \
     PARAM_TEST_NODES(suite_name, bench_name)                                   \
     static int suite_name##_##bench_name##_inner_(void)
-
-/*
- * A few helper macros for static dispatch of BENCH
- */
-#define NB_ARGS_HELPER(_1, _2, _3, _4, _5, _6, _7, _8, N, ...) N
-#define NB_ARGS(...) NB_ARGS_HELPER(__VA_ARGS__, 8, 7, 6, 5, 4, 3, 2, 1, 0)
-
-#define CAT(a, ...) PRIMITIVE_CAT(a, __VA_ARGS__)
-#define PRIMITIVE_CAT(a, ...) a##__VA_ARGS__
-
-#define EVAL(...) __VA_ARGS__
 
 /*
  * BENCH - Routing the BENCH macros depending on its number of parameters.
