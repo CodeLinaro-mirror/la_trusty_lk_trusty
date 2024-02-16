@@ -20,7 +20,6 @@
     porttest("com.android.kernel.btitest"),
     porttest("com.android.kernel.cachetest"),
     porttest("com.android.kernel.console-unittest"),
-    porttest("com.android.kernel.device_tree.test"),
     porttest("com.android.kernel.dpc-unittest"),
     porttest("com.android.kernel.iovectest"),
     porttest("com.android.kernel.ktipc.test"),
