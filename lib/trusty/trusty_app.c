@@ -514,7 +514,7 @@ static int trusty_thread_startup(void* arg) {
     thread_sleep_until_ns(trusty_thread->app->min_start_time);
 
     user_addr_t shadow_stack_base = 0;
-#if USER_SCS_ENABLED
+#if USER_SCS_SUPPORTED
     shadow_stack_base = trusty_thread->shadow_stack_base;
 #endif
 
@@ -540,7 +540,7 @@ void __NO_RETURN trusty_thread_exit(int retcode) {
 
     vmm_free_region(trusty_thread->app->aspace, stack_bot);
 
-#if USER_SCS_ENABLED
+#if USER_SCS_SUPPORTED
     if (trusty_thread->shadow_stack_base) {
         /*
          * revert the adjustment of shadow_stack_base to reconstruct pointer
@@ -585,7 +585,7 @@ static struct trusty_thread* trusty_thread_create(
         goto err_stack;
     }
 
-#if USER_SCS_ENABLED
+#if USER_SCS_SUPPORTED
     vaddr_t shadow_stack_base = 0;
     if (shadow_stack_size) {
         err = vmm_alloc(
@@ -611,7 +611,7 @@ static struct trusty_thread* trusty_thread_create(
     trusty_thread->entry = entry;
     trusty_thread->stack_start = stack_bot + stack_size; /* stack grows down */
     trusty_thread->stack_size = stack_size;
-#if USER_SCS_ENABLED
+#if USER_SCS_SUPPORTED
     /* make shadow stack hit guard page if too small */
     size_t adjustment =
             round_up(shadow_stack_size, PAGE_SIZE) - shadow_stack_size;
@@ -636,7 +636,7 @@ static struct trusty_thread* trusty_thread_create(
     return trusty_thread;
 
 err_thread:
-#if USER_SCS_ENABLED
+#if USER_SCS_SUPPORTED
     if (shadow_stack_size) {
         vmm_free_region(trusty_app->aspace, shadow_stack_base);
     }
@@ -1042,7 +1042,7 @@ static status_t load_app_config_options(struct trusty_app* trusty_app) {
             trusty_app->props.priority = manifest_entry.value.priority;
             break;
         case APP_MANIFEST_CONFIG_KEY_MIN_SHADOW_STACK_SIZE:
-#if !USER_SCS_ENABLED
+#if !USER_SCS_SUPPORTED
             if (manifest_entry.value.min_shadow_stack_size) {
                 dprintf(CRITICAL,
                         "Shadow call stack requested by app %u, %s. Kernel "

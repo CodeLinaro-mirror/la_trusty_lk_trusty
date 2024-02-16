@@ -137,7 +137,7 @@ struct trusty_app;
 struct trusty_thread {
     vaddr_t stack_start;
     size_t stack_size;
-#if USER_SCS_ENABLED
+#if USER_SCS_SUPPORTED
     vaddr_t shadow_stack_base;
     size_t shadow_stack_size;
 #endif
