@@ -72,8 +72,10 @@ MODULE_DEPS += \
 endif
 
 ifneq (true,$(call TOBOOL,$(WITH_CUSTOM_TRUSTY_IPC_CONFIG)))
-MODULE_SRCS += \
-	$(LOCAL_DIR)/tipc_config.c
+MODULE_SRCS += $(LOCAL_DIR)/is_ns_client.c
+ifeq (true, $(call TOBOOL,$(WITH_TRUSTY_VIRTIO_IPC_DEV)))
+MODULE_SRCS += $(LOCAL_DIR)/tipc_config.c
+endif
 endif
 endif
 
