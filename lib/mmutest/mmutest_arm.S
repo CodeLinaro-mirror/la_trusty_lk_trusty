@@ -99,7 +99,7 @@ FUNCTION(mmutest_arch_store_uint32)
 	set_fault_handler	.Lmmutest_setup_fault
 	ldrtne	r1, [r0]
 
-	neg	r1, r1
+	mvn	r1, r1
 
 	set_fault_handler	.Lmmutest_fault
 	streq	r1, [r0]
