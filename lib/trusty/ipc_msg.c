@@ -192,7 +192,7 @@ static int check_channel(struct handle* chandle) {
 static ssize_t kern_msg_write_locked(struct ipc_msg_queue* mq,
                                      struct msg_item* item,
                                      const struct ipc_msg_kern* msg) {
-    ssize_t ret;
+    ssize_t ret = NO_ERROR;
     uint8_t* buf = msg_queue_get_buf(mq, item);
 
     if (msg->num_handles) {
