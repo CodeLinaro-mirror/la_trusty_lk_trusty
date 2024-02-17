@@ -22,8 +22,11 @@
  */
 
 #pragma once
-#include <lib/unittest/unittest.h>
+#include <ctype.h>
 #include <stdio.h>
+
+#include <lib/unittest/unittest.h>
+
 #include "trusty_bench_option_cb.h"
 
 /**
@@ -75,6 +78,11 @@ struct bench_metric_node {
  * @bench_result:       Function pointer holding the BENCH_RESULT body
  *                      Used to get the value to be aggregate for this metric
  *                      after each BENCH body run.
+ * @formatted_value_cb: A callback of
+ *                      trusty_bench_get_formatted_value_callback_t type for
+ *                      formatting the result value to a string
+ * @param_name_cb:      A callback of trusty_bench_get_param_name_callback_t
+ *                      type for formatting the param name
  */
 struct bench_metric_list_node {
     struct list_node node;
@@ -83,6 +91,8 @@ struct bench_metric_list_node {
     size_t param_idx;
     size_t col_sz;
     int64_t (*bench_result)(void);
+    trusty_bench_get_formatted_value_callback_t formatted_value_cb;
+    trusty_bench_get_param_name_callback_t param_name_cb;
 };
 
 /*
@@ -96,6 +106,71 @@ struct bench_metric_list_node {
 
 /* Total Width of the resulting horizontal Table */
 static size_t trusty_bench_table_total_width;
+
+/**
+ * trusty_bench_validate_numeric - Utility function to parse Google F1 SQL valid
+ * values except NaN and +/-inf
+ *
+ * @s: string to parse
+ *
+ * Return: true if s is a valid double
+ */
+static inline bool trusty_bench_validate_numeric(const char* s) {
+    bool found_dot = false;
+    /* ignore initital spaces */
+    while (*s != '\0' && (*s == ' ' || *s == '\t')) {
+        ++s;
+    }
+
+    /* can optionally start with sign */
+    if (*s == '+' || *s == '-') {
+        ++s;
+    }
+
+    /* Then digits and one optional dot */
+    while (*s != '\0' && *s != ' ' && *s != '\t') {
+        switch (*s) {
+        case '.':
+            if (found_dot) {
+                return false;
+            }
+            found_dot = true;
+            break;
+        case 'E':
+        case 'e':
+            found_dot = true;  // dot are not allowed anymore
+
+            // Start Exponent. Ignore Sign.
+            ++s;
+            if (*s == '+' || *s == '-') {
+                ++s;
+            }
+            // Make sure there is an exponent after the E+/-.
+            // Let the loop do the increment
+            if (!isdigit(*s)) {
+                return false;
+            }
+            break;
+        default:
+            // Note: Leading 0 are accepted by SQL SAFE_CAST parsing functions
+            if (!isdigit(*s)) {
+                return false;
+            }
+            break;
+        }
+        ++s;
+    }
+
+    /* ignore trailing spaces */
+    while (*s != '\0' && (*s == ' ' || *s == '\t')) {
+        ++s;
+    }
+    if (*s == '\0') {
+        return true;
+    }
+
+    return false;
+}
 
 /**
  * trusty_bench_sprint_col_stat -     print the value of one statistical
@@ -115,6 +190,8 @@ static inline void trusty_bench_sprint_col_stat(char* buffer,
     } else {
         trusty_bench_get_formatted_value_cb(buffer, buffer_len, val,
                                             metric_name);
+        EXPECT_EQ(trusty_bench_validate_numeric(buffer), true,
+                  "%s is not a valid double representation.\n", buffer);
     }
 }
 

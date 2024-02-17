@@ -24,6 +24,7 @@
 #
 # Input variables
 #
+#   ALLHOSTMODULES             - list of all host modules (e.g. Rust proc-macros) to be built
 #   TRUSTY_BUILTIN_USER_TASKS  - list of compiled from source user tasks to be included into final image
 #   TRUSTY_PREBUILT_USER_TASKS - list of precompiled user tasks to be included into final image
 #   	These prebuilt task modules must include a manifest binary and app elf binary, e.g.:
@@ -42,7 +43,7 @@
 #                               still allow overriding via environment variable.
 #
 
-$(info Include Trusty user tasks support)
+$(call INFO_LOG,Include Trusty user tasks support)
 
 TRUSTY_APP_DIR := $(GET_LOCAL_DIR)
 
@@ -89,7 +90,15 @@ TRUSTY_SDK_LIB_DIR := $(TRUSTY_SDK_SYSROOT)/usr/lib
 TRUSTY_SDK_LICENSE_DIR := $(TRUSTY_SDK_DIR)/licenses
 TRUSTY_SDK_LICENSE := $(TRUSTY_SDK_DIR)/LICENSE
 TRUSTY_LIBRARY_BUILDDIR := $(BUILDDIR)/lib
-TRUSTY_HOST_LIBRARY_BUILDDIR := $(BUILDDIR)/host_lib
+
+# Host modules required by userspace are built in passing as needed, as the
+# userspace build system respects MODULE_RUST_HOST_LIB. But the kernel may also
+# need some host modules, e.g. for proc-macro crates. So we explicitly iterate
+# over the set of host modules required by the kernel, generating their build
+# rules with the userspace build system.
+$(foreach lib,$(ALLHOSTMODULES),\
+	$(eval $(call trusty-build-rule,$(lib))))
+
 
 # The license file construction assumes that all projects will contain the same
 # set of SDK modules and thus the same set of respective license files. If this
@@ -146,7 +155,6 @@ define TOSDKLIBNAME
 $(patsubst lib%,%,$(notdir $(1)))
 endef
 
-GLOBAL_HOST_RUSTFLAGS += -L $(RUST_HOST_LIBDIR) -L dependency=$(TRUSTY_HOST_LIBRARY_BUILDDIR)
 GLOBAL_USER_RUSTFLAGS += -L dependency=$(TRUSTY_LIBRARY_BUILDDIR)
 
 # We need the host library dir to pick up recursive dependencies that are proc
@@ -250,6 +258,8 @@ TRUSTY_APP_BASE_LDFLAGS += -L$(TRUSTY_SDK_LIB_DIR)
 # Rules are the first time a library is required, so libraries may already be
 # processed before we get to them in the list of SDK libraries.
 #
+$(call INFO_LOG,Generate build rules for SDK libraries)
+
 $(foreach lib,$(TRUSTY_SDK_MODULES),\
 	$(if $(_MODULES_$(lib)),,$(eval $(call trusty-build-rule,$(lib)))))
 
@@ -272,6 +282,8 @@ $(TRUSTY_SDK_LICENSE): $(ALL_SDK_LICENSES)
 #
 # Generate build rules for each user task
 #
+$(call INFO_LOG,Generate build rules for user tasks)
+
 $(foreach t,$(ALL_USER_TASKS),\
    $(eval $(call trusty-build-rule,$(t))))
 
@@ -296,6 +308,7 @@ $(foreach t,$(TRUSTY_PREBUILT_USER_TASKS),\
 TRUSTY_BUILTIN_USER_TASKS += $(TRUSTY_PREBUILT_USER_TASKS)
 
 # Build the SDK makefile
+$(call INFO_LOG,Build SDK makefile)
 $(eval $(call trusty-build-rule,trusty/user/base/sdk))
 
 # Ensure that includes and libs are installed
@@ -312,6 +325,7 @@ else # TRUSTY_APPLOADER_ENABLED
 #
 # Generate loadable application packages
 #
+$(call INFO_LOG,Generate loadable application packages)
 define loadable-app-build-rule
 $(eval APP_NAME := $(notdir $(1)))\
 $(eval APP_TOP_MODULE := $(1))\
@@ -325,6 +339,7 @@ TRUSTY_LOADABLE_USER_TASKS := $(sort $(TRUSTY_LOADABLE_USER_TASKS))
 #
 # Generate build rules for each application
 #
+$(call INFO_LOG,Generate loadable apps build rules)
 $(foreach t,$(TRUSTY_LOADABLE_USER_TASKS),\
    $(call loadable-app-build-rule,$(t)))
 
@@ -341,6 +356,7 @@ TRUSTY_USER_TESTS := $(sort \
 #
 # Generate build rules for test application
 #
+$(call INFO_LOG,Generate test apps build rules)
 $(foreach t,$(TRUSTY_USER_TESTS),\
    $(call loadable-app-build-rule,$(t)))
 
@@ -356,10 +372,10 @@ $(TEST_PACKAGE_ZIP): BUILDDIR := $(BUILDDIR)
 $(TEST_PACKAGE_ZIP_ARGS): TEST_PACKAGE_ZIP_ARGS := $(TEST_PACKAGE_ZIP_ARGS)
 $(TEST_PACKAGE_ZIP): $(TRUSTY_LOADABLE_TEST_APPS)
 	@$(MKDIR)
-	@echo Creating Trusty test archive package
-	@echo "$^"
+	@$(call ECHO,KERNEL,creating Trusty test archive package,$^)
 	$(NOECHO)rm -f $@
 	$(NOECHO)(cd $(BUILDDIR) && zip $(TEST_PACKAGE_ZIP_ARGS)  $@ $(subst $(BUILDDIR)/,,$^))
+	@$(call ECHO_DONE_SILENT,KERNEL,creating Trusty test archive package,$^)
 
 EXTRA_BUILDDEPS += $(TEST_PACKAGE_ZIP)
 
@@ -413,10 +429,12 @@ $(BUILTIN_TASK_OBJS): CC := $(CC)
 $(BUILTIN_TASK_OBJS): GLOBAL_COMPILEFLAGS := $(GLOBAL_COMPILEFLAGS)
 $(BUILTIN_TASK_OBJS): ARCH_COMPILEFLAGS := $(ARCH_$(ARCH)_COMPILEFLAGS)
 $(BUILTIN_TASK_OBJS): USER_TASK_OBJ_ASM:=$(TRUSTY_APP_DIR)/appobj.S
+$(BUILTIN_TASK_OBJS): LOG_NAME:=$(TRUSTY_APP_DIR)
 $(BUILTIN_TASK_OBJS): %.o: %.elf %.manifest $(USER_TASK_OBJ_ASM)
 	@$(MKDIR)
-	@echo converting $< to $@
+	@$(call ECHO,$(LOG_NAME),converting,$< to $@)
 	$(NOECHO)$(CC) -DUSER_TASK_ELF=\"$<\" -DMANIFEST_DATA=\"$(word 2,$^)\" $(GLOBAL_COMPILEFLAGS) $(ARCH_COMPILEFLAGS) -c $(USER_TASK_OBJ_ASM) -o $@
+	@$(call ECHO_DONE_SILENT,$(LOG_NAME),converting,$< to $@)
 
 EXTRA_OBJS += $(BUILTIN_TASK_OBJS)
 

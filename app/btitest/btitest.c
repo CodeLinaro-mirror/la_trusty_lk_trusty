@@ -69,10 +69,11 @@ static int bti_trap_code(void) {
 
 TEST(btitest, supported) {
     if (!arch_bti_supported()) {
-        trusty_unittest_printf("[  SKIPPED ] BTI is not supported\n");
-        return;
+        trusty_unittest_printf("[   INFO   ] BTI is not supported\n");
+        GTEST_SKIP();
     }
     EXPECT_EQ(true, arch_bti_supported());
+test_abort:;
 }
 
 /* Smoke-test the callee functions; they should return 0 when called with BL */
@@ -126,8 +127,8 @@ TEST(btitest, bti_jc) {
 
 TEST(btitest, pacisp) {
     if (!arch_pac_address_supported()) {
-        trusty_unittest_printf("[  SKIPPED ] PAC is not supported\n");
-        return;
+        trusty_unittest_printf("[   INFO   ] PAC is not supported\n");
+        GTEST_SKIP();
     }
 
     /* PACIASP is a valid target for all branch types */
@@ -141,6 +142,7 @@ TEST(btitest, pacisp) {
     EXPECT_EQ(0, btitest_br_x16(BTITEST_CALLEE_PACIBSP));
     EXPECT_EQ(0, btitest_br_x17(BTITEST_CALLEE_PACIBSP));
     EXPECT_EQ(0, btitest_blr(BTITEST_CALLEE_PACIBSP));
+test_abort:;
 }
 
 PORT_TEST(btitest, "com.android.kernel.btitest");

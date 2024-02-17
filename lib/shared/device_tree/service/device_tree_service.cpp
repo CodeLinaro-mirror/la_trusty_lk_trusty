@@ -18,6 +18,7 @@
 
 #include <lk/compiler.h>
 #include <lk/trace.h>
+#include <trusty_log.h>
 
 #include <libfdt.h>
 

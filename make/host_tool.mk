@@ -31,6 +31,7 @@
 # HOST_DEPS : list of libraries to build and link against. Recursive
 #             dependencies are not supported.
 # HOST_SRCDEPS : extra source dependencies
+# HOST_STATIC_LINK : statically link the host tool
 # HOST_COVERAGE_ENABLED : true/false enable LLVM Source-based code coverage
 
 # Validate arguments.
@@ -43,8 +44,18 @@ $(error HOST_SRCS must be specified)
 endif
 
 HOST_CC := $(CLANG_BINDIR)/clang
-# ASAN is not compatable with GDB.
+
+ifeq (false, $(call TOBOOL,$(HOST_STATIC_LINK)))
+# ASAN is not compatible with GDB or static linking.
 HOST_SANITIZER_FLAGS := -fsanitize=address -fno-omit-frame-pointer
+else
+HOST_FLAGS += -static
+HOST_LDFLAGS += -static
+HOST_SANITIZER_FLAGS :=
+# b/319927400: There is a bug that causes a linker conflict if pthread is
+# linked _after_ libc.  Add pthread explicitly to avoid this possibility.
+HOST_LDFLAGS += -lpthread
+endif
 
 # We should use the prebuilt linker rather than the host linker
 HOST_LDFLAGS += -B$(CLANG_BINDIR) -fuse-ld=lld
@@ -89,18 +100,21 @@ GENERIC_SRCS := $(HOST_SRCS)
 GENERIC_OBJ_DIR := $(BUILDDIR)/host_tools/obj/$(HOST_TOOL_NAME)
 GENERIC_FLAGS := -O1 -g -Wall -Wextra -Wno-unused-parameter -Werror $(HOST_SANITIZER_FLAGS) $(HOST_FLAGS) $(addprefix -I, $(HOST_INCLUDE_DIRS))
 GENERIC_CFLAGS := -std=c11 -D_POSIX_C_SOURCE=200809 -Wno-missing-field-initializers
-GENERIC_CPPFLAGS := -std=c++17 $(HOST_LIBCXX_CPPFLAGS)
+GENERIC_CPPFLAGS := -std=c++20 $(HOST_LIBCXX_CPPFLAGS)
 GENERIC_SRCDEPS := $(HOST_SRCDEPS)
+GENERIC_LOG_NAME := $(HOST_TOOL_NAME)
 include make/generic_compile.mk
 
 # Link
 HOST_TOOL_BIN := $(BUILDDIR)/host_tools/$(HOST_TOOL_NAME)
 $(HOST_TOOL_BIN): CC := $(HOST_CC)
 $(HOST_TOOL_BIN): LDFLAGS := -g $(HOST_SANITIZER_FLAGS) $(HOST_LDFLAGS) $(HOST_LIBCXX_LDFLAGS) $(addprefix -l, $(HOST_LIBS))
+$(HOST_TOOL_BIN): HOST_TOOL_NAME := $(HOST_TOOL_NAME)
 $(HOST_TOOL_BIN): $(GENERIC_OBJS) $(HOST_LIB_ARCHIVES)
-	@echo linking $@
+	@$(call ECHO,$(HOST_TOOL_NAME),linking,$@)
 	@$(MKDIR)
 	$(NOECHO)$(CC) $^ $(LDFLAGS) -o $@
+	@$(call ECHO_DONE_SILENT,$(HOST_TOOL_NAME),linking,$@)
 
 EXTRA_BUILDDEPS += $(HOST_TOOL_BIN)
 
@@ -113,6 +127,7 @@ HOST_LDFLAGS :=
 HOST_LIBS :=
 HOST_DEPS :=
 HOST_SRCDEPS :=
+HOST_STATIC_LINK :=
 # Cleanup internal
 HOST_CC :=
 HOST_SANITIZER_FLAGS :=

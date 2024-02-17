@@ -179,8 +179,10 @@ static inline void trusty_bench_compute_widths(struct list_node* metric_list,
         /* First must be bigger than the size of the param header if any */
         size_t column_width = 0;
 
-        if (nb_params > 1) {
-            if (trusty_bench_get_param_name_cb) {
+        if (nb_params > 1 || trusty_bench_nb_cpu > 1) {
+            if (entry->param_name_cb) {
+                entry->param_name_cb(buf, sizeof(buf), entry->param_idx);
+            } else if (trusty_bench_get_param_name_cb) {
                 trusty_bench_get_param_name_cb(buf, sizeof(buf),
                                                entry->param_idx);
             } else {
@@ -250,7 +252,9 @@ static inline void trusty_bench_print_params(struct list_node* metric_list) {
                          node) {
         char buf[BENCH_MAX_COL_SIZE];
 
-        if (trusty_bench_get_param_name_cb) {
+        if (entry->param_name_cb) {
+            entry->param_name_cb(buf, sizeof(buf), entry->param_idx);
+        } else if (trusty_bench_get_param_name_cb) {
             trusty_bench_get_param_name_cb(buf, sizeof(buf), entry->param_idx);
         } else {
             snprintf(buf, sizeof(buf), "%zu", entry->param_idx);
@@ -267,17 +271,25 @@ static inline void trusty_bench_print_params(struct list_node* metric_list) {
  * @val:                Value to print
  * @metric_name:        Metric for which the aggregate stat is to be printed.
  */
-static inline void trusty_bench_print_col_stat(size_t sz,
-                                               int64_t val,
-                                               const char* metric_name) {
-    if (trusty_bench_get_formatted_value_cb == NULL) {
+static inline void trusty_bench_print_col_stat(
+        size_t sz,
+        int64_t val,
+        const char* metric_name,
+        trusty_bench_get_formatted_value_callback_t value_format_cb) {
+    if (value_format_cb == NULL) {
+        value_format_cb = trusty_bench_get_formatted_value_cb;
+    }
+    if (value_format_cb == NULL) {
         trusty_unittest_printf("%*" PRId64 "|", (int)sz, val);
     } else {
         char buffer[32];
 
-        trusty_bench_get_formatted_value_cb(buffer, sizeof(buffer), val,
-                                            metric_name);
-        trusty_unittest_printf("%*s|", (int)sz, buffer);
+        value_format_cb(buffer, sizeof(buffer), val, metric_name);
+        if (trusty_bench_validate_numeric(buffer)) {
+            trusty_unittest_printf("%*s|", (int)sz, buffer);
+        } else {
+            trusty_unittest_printf("%*s|", (int)sz, "");
+        }
     }
 }
 
@@ -303,10 +315,11 @@ static inline void trusty_bench_print_stat(struct list_node* metric_list,
             trusty_unittest_printf("|");
         } else if (idx == BENCH_AGGREGATE_COLD) {
             trusty_bench_print_col_stat(entry->col_sz, entry->metric.cold,
-                                        entry->name);
+                                        entry->name, entry->formatted_value_cb);
         } else {
-            trusty_bench_print_col_stat(
-                    entry->col_sz, entry->metric.aggregates[idx], entry->name);
+            trusty_bench_print_col_stat(entry->col_sz,
+                                        entry->metric.aggregates[idx],
+                                        entry->name, entry->formatted_value_cb);
         }
     }
     trusty_unittest_printf("\n");
@@ -329,7 +342,7 @@ static inline void trusty_bench_print_horizontal_metric_list(
     trusty_bench_print_border(trusty_bench_table_total_width);
     trusty_bench_print_header(metric_list);
     trusty_bench_print_border(trusty_bench_table_total_width);
-    if (nb_params > 1) {
+    if (nb_params > 1 || trusty_bench_nb_cpu > 1) {
         trusty_bench_print_params(metric_list);
         trusty_bench_print_border(trusty_bench_table_total_width);
     }
@@ -362,14 +375,14 @@ static inline void trusty_bench_print_vertical_metric_list(
                    4 * trusty_bench_max_metric_digit_width + 6;
 
     /* Need one column for params? */
-    if (nb_params > 1) {
+    if (nb_params > 1 || trusty_bench_nb_cpu > 1) {
         width += trusty_bench_max_param_name_width + 1;
     }
     trusty_bench_print_border(width);
     trusty_unittest_printf("|");
     trusty_bench_print_col_header(trusty_bench_max_metric_name_width, "Metric",
                                   false);
-    if (nb_params > 1) {
+    if (nb_params > 1 || trusty_bench_nb_cpu > 1) {
         trusty_bench_print_col_header(trusty_bench_max_param_name_width,
                                       "Param", false);
     }
@@ -394,10 +407,12 @@ static inline void trusty_bench_print_vertical_metric_list(
         trusty_unittest_printf("|");
         trusty_bench_print_col_header(trusty_bench_max_metric_name_width,
                                       entry->name, false);
-        if (nb_params > 1) {
+        if (nb_params > 1 || trusty_bench_nb_cpu > 1) {
             char buf[BENCH_MAX_COL_SIZE];
 
-            if (trusty_bench_get_param_name_cb) {
+            if (entry->param_name_cb) {
+                entry->param_name_cb(buf, sizeof(buf), entry->param_idx);
+            } else if (trusty_bench_get_param_name_cb) {
                 trusty_bench_get_param_name_cb(buf, sizeof(buf),
                                                entry->param_idx);
             } else {
@@ -410,15 +425,19 @@ static inline void trusty_bench_print_vertical_metric_list(
         if (entry->metric.cnt) {
             trusty_bench_print_col_stat(
                     trusty_bench_max_metric_digit_width,
-                    entry->metric.aggregates[BENCH_AGGREGATE_MIN], entry->name);
+                    entry->metric.aggregates[BENCH_AGGREGATE_MIN], entry->name,
+                    entry->formatted_value_cb);
             trusty_bench_print_col_stat(
                     trusty_bench_max_metric_digit_width,
-                    entry->metric.aggregates[BENCH_AGGREGATE_AVG], entry->name);
+                    entry->metric.aggregates[BENCH_AGGREGATE_AVG], entry->name,
+                    entry->formatted_value_cb);
             trusty_bench_print_col_stat(
                     trusty_bench_max_metric_digit_width,
-                    entry->metric.aggregates[BENCH_AGGREGATE_MAX], entry->name);
+                    entry->metric.aggregates[BENCH_AGGREGATE_MAX], entry->name,
+                    entry->formatted_value_cb);
             trusty_bench_print_col_stat(trusty_bench_max_metric_digit_width,
-                                        entry->metric.cold, entry->name);
+                                        entry->metric.cold, entry->name,
+                                        entry->formatted_value_cb);
         } else {
             for (int i = 0; i < 4; i++) {
                 trusty_bench_center_print(trusty_bench_max_metric_digit_width,

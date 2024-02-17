@@ -48,4 +48,4 @@ MODULES += \
 
 endif
 
-include external/lk/kerneltests-inc.mk
+include $(LKROOT)/kerneltests-inc.mk

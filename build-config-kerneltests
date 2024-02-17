@@ -15,19 +15,20 @@
 # This file lists kernel tests
 
 [
-    include("external/lk/build-config-kerneltests"),
+    include("external/lk/build-config-kerneltests", optional=True),
+    include("external/trusty/lk/build-config-kerneltests", optional=True),
     porttest("com.android.kernel.btitest"),
     porttest("com.android.kernel.cachetest"),
     porttest("com.android.kernel.console-unittest"),
-    porttest("com.android.kernel.device_tree.test"),
     porttest("com.android.kernel.dpc-unittest"),
     porttest("com.android.kernel.iovectest"),
     porttest("com.android.kernel.ktipc.test"),
     porttest("com.android.kernel.libctest"),
     porttest("com.android.kernel.libcxxtest"),
+    porttest("com.android.kernel.memorylatency.bench").type(BENCHMARK),
     porttest("com.android.kernel.memorytest"),
     porttest("com.android.kernel.mmutest"),
-    porttest("com.android.kernel.pacbench"),
+    porttest("com.android.kernel.pacbench").type(BENCHMARK),
     porttest("com.android.kernel.pactest"),
     porttest("com.android.kernel.smp-unittest").needs(smp4=True),
     porttest("com.android.kernel.uirq-unittest"),
