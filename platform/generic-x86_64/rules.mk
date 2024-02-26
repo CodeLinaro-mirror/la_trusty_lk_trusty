@@ -29,5 +29,6 @@ MODULE_SRCS += \
 MODULE_DEPS += \
 	dev/interrupt/x86_lapic \
 	dev/timer/x86_generic \
+	dev/virtio/vsock-rust \
 
 include make/module.mk
