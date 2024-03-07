@@ -151,33 +151,15 @@ static int report_crash(struct handle* chan,
                         struct trusty_app* app,
                         uint32_t crash_reason) {
     int rc;
-    struct metrics_req req;
-    struct metrics_report_crash_req args;
-    char payload[METRICS_MAX_APP_ID_LEN];
-    size_t uuid_str_len;
-    size_t app_name_len;
-    size_t payload_len;
+    struct metrics_req req = {};
+    struct metrics_report_crash_req args = {};
     size_t total_len;
 
     DEBUG_ASSERT(is_mutex_held(&ctx_lock));
 
-    memset(payload, 0, METRICS_MAX_APP_ID_LEN);
-
-    /* Format of the payload is "<UUID>:<app name>". */
-    uuid_to_str(&app->props.uuid, payload);
-    uuid_str_len = strnlen(payload, UUID_STR_SIZE);
-    assert(uuid_str_len == UUID_STR_SIZE - 1);
-
-    /* Delimiter between UUID value and app name */
-    payload[uuid_str_len] = ':';
-
-    app_name_len = strnlen(app->props.app_name, APP_NAME_MAX_SIZE);
-    memcpy(&payload[UUID_STR_SIZE], app->props.app_name, app_name_len);
-    payload_len = UUID_STR_SIZE + app_name_len;
-    assert(payload_len <= METRICS_MAX_APP_ID_LEN);
+    uuid_to_str(&app->props.uuid, args.app_id);
 
     req.cmd = METRICS_CMD_REPORT_CRASH;
-    args.app_id_len = payload_len;
     args.crash_reason = crash_reason;
 
     struct iovec_kern iovs[] = {
@@ -189,17 +171,13 @@ static int report_crash(struct handle* chan,
                     .iov_base = &args,
                     .iov_len = sizeof(args),
             },
-            {
-                    .iov_base = payload,
-                    .iov_len = payload_len,
-            },
     };
     struct ipc_msg_kern ipc_msg = {
             .num_iov = countof(iovs),
             .iov = iovs,
     };
 
-    total_len = sizeof(req) + sizeof(args) + payload_len;
+    total_len = sizeof(req) + sizeof(args);
     rc = send_req(chan, &ipc_msg, total_len);
     if (rc != NO_ERROR) {
         TRACEF("failed (%d) report app crash\n", rc);
