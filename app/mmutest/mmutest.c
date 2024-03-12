@@ -753,9 +753,24 @@ TEST(mmutest, DISABLED_store_ns) {
                                                ARCH_MMU_FLAG_PERM_USER));
 }
 
+#if ARCH_ARM64
+#include <arch/arm64/sregs.h>
+
+TEST(mmutest, run_x) {
+    /*
+     * ARM64 should have WXN enabled.
+     * This means that any writable page is NX irrespective of the PTE entry.
+     */
+    EXPECT_EQ(SCTLR_EL1_WXN, ARM64_READ_SYSREG(SCTLR_EL1) & SCTLR_EL1_WXN);
+
+    /* This should fault because the mapping is writable */
+    EXPECT_EQ(ERR_FAULT, mmu_test_execute(0));
+}
+#else
 TEST(mmutest, run_x) {
     EXPECT_EQ(NO_ERROR, mmu_test_execute(0));
 }
+#endif
 
 TEST(mmutest, run_nx) {
     EXPECT_EQ(ERR_FAULT, mmu_test_execute(ARCH_MMU_FLAG_PERM_NO_EXECUTE));
