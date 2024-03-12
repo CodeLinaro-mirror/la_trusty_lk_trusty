@@ -91,6 +91,9 @@ TRUSTY_SDK_LICENSE_DIR := $(TRUSTY_SDK_DIR)/licenses
 TRUSTY_SDK_LICENSE := $(TRUSTY_SDK_DIR)/LICENSE
 TRUSTY_LIBRARY_BUILDDIR := $(BUILDDIR)/lib
 
+GLOBAL_CRATE_COUNT := 0
+RUST_ANALYZER_CRATES :=
+
 # Host modules required by userspace are built in passing as needed, as the
 # userspace build system respects MODULE_RUST_HOST_LIB. But the kernel may also
 # need some host modules, e.g. for proc-macro crates. So we explicitly iterate
@@ -160,9 +163,6 @@ GLOBAL_USER_RUSTFLAGS += -L dependency=$(TRUSTY_LIBRARY_BUILDDIR)
 # We need the host library dir to pick up recursive dependencies that are proc
 # macros and therefore built in the host build dir.
 GLOBAL_USER_RUSTFLAGS += -L dependency=$(TRUSTY_HOST_LIBRARY_BUILDDIR)
-
-GLOBAL_CRATE_COUNT := 0
-RUST_ANALYZER_CRATES :=
 
 # Save userspace-global variables so we can restore kernel state
 TRUSTY_KERNEL_SAVED_ARCH := $(ARCH)
