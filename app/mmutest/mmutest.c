@@ -145,25 +145,70 @@ static int mmu_test_execute_thread_func(void* arg)
     return 0;
 }
 
+/*
+ * Executes 'mmutest_arch_nop' code from a memory mapped with the passed flags.
+ * To simplify test writing, this first creates a writable allocation and vmm
+ * mapping before making a second mapping with the requested arch_mmu_flags and
+ * executing the test thread.  This avoids violating W^X semantics which are
+ * enforced on some architectures.
+ */
 static int mmu_test_execute(uint arch_mmu_flags) {
+    const size_t len = mmutest_arch_nop_end - mmutest_arch_nop;
+    const size_t alloc_len = round_up(len, PAGE_SIZE);
+    vmm_aspace_t* aspace = vmm_get_kernel_aspace();
+    struct obj_ref vmm_obj_ref = OBJ_REF_INITIAL_VALUE(vmm_obj_ref);
+    struct vmm_obj* vmm_obj = NULL;
+    void *ptr = NULL, *execute_ptr = NULL;
+    uint arch_mmu_flags_query;
     int ret;
-    void* ptr;
-    size_t len;
 
-    ret = mmutest_alloc(&ptr, arch_mmu_flags);
-    if (ret) {
-        return ret;
-    }
+    /* Allocate pages to hold the test code and create writable mapping */
+    ret = pmm_alloc(&vmm_obj, &vmm_obj_ref, alloc_len / PAGE_SIZE,
+                    PMM_ALLOC_FLAG_CONTIGUOUS, 0);
+    ASSERT_EQ(NO_ERROR, ret, "pmm_alloc failed \n");
 
-    len = mmutest_arch_nop_end - mmutest_arch_nop;
+    ret = vmm_alloc_obj(aspace, "mmutest_w", vmm_obj, 0, alloc_len, &ptr, 0, 0,
+                        ARCH_MMU_FLAG_PERM_NO_EXECUTE);
+    ASSERT_EQ(NO_ERROR, ret, "vmm_alloc_obj failed\n");
 
+    /* Populate the memory */
     memcpy(ptr, mmutest_arch_nop, len);
     arch_sync_cache_range((addr_t)ptr, len);
 
-    ret = mmutest_run_in_thread("mmu_test_execute",
-                                mmu_test_execute_thread_func, ptr);
+    /* Now create a new mapping with the desired test arch_mmu_flags */
+    ret = vmm_alloc_obj(aspace, "mmutest_flags", vmm_obj, 0, alloc_len,
+                        &execute_ptr, 0, 0, arch_mmu_flags);
+    ASSERT_EQ(NO_ERROR, ret, "vmm_alloc_obj failed\n");
 
-    vmm_free_region(vmm_get_kernel_aspace(), (vaddr_t)ptr);
+    /* Ensure the new mapping reflects the initialised memory */
+    EXPECT_EQ(0, memcmp(ptr, execute_ptr, alloc_len),
+              "mapping contents mismatch\n");
+
+    /* Double check the flags are as expected on the new memory */
+    arch_mmu_query(&aspace->arch_aspace, (vaddr_t)execute_ptr, NULL,
+                   &arch_mmu_flags_query);
+    ASSERT_EQ(arch_mmu_flags_query, arch_mmu_flags,
+              "arch_mmu_query, 0x%x, does not match requested flags, 0x%x\n",
+              arch_mmu_flags_query, arch_mmu_flags);
+
+    /* Execute the test */
+    ret = mmutest_run_in_thread("mmu_test_execute",
+                                mmu_test_execute_thread_func, execute_ptr);
+
+test_abort:
+    if (execute_ptr) {
+        int tmp_ret = vmm_free_region(aspace, (vaddr_t)execute_ptr);
+        EXPECT_EQ(NO_ERROR, tmp_ret, "vmm_free_region failed\n");
+    }
+
+    if (ptr) {
+        int tmp_ret = vmm_free_region(aspace, (vaddr_t)ptr);
+        EXPECT_EQ(NO_ERROR, tmp_ret, "vmm_free_region failed\n");
+    }
+
+    if (vmm_obj) {
+        vmm_obj_del_ref(vmm_obj, &vmm_obj_ref);
+    }
 
     return ret;
 }
@@ -753,10 +798,14 @@ TEST(mmutest, DISABLED_store_ns) {
                                                ARCH_MMU_FLAG_PERM_USER));
 }
 
+TEST(mmutest, run_x) {
+    EXPECT_EQ(NO_ERROR, mmu_test_execute(ARCH_MMU_FLAG_PERM_RO));
+}
+
 #if ARCH_ARM64
 #include <arch/arm64/sregs.h>
 
-TEST(mmutest, run_x) {
+TEST(mmutest, run_wx) {
     /*
      * ARM64 should have WXN enabled.
      * This means that any writable page is NX irrespective of the PTE entry.
@@ -767,7 +816,7 @@ TEST(mmutest, run_x) {
     EXPECT_EQ(ERR_FAULT, mmu_test_execute(0));
 }
 #else
-TEST(mmutest, run_x) {
+TEST(mmutest, run_wx) {
     EXPECT_EQ(NO_ERROR, mmu_test_execute(0));
 }
 #endif
