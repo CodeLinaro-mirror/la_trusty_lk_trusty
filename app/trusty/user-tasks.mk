@@ -92,7 +92,7 @@ TRUSTY_SDK_LICENSE := $(TRUSTY_SDK_DIR)/LICENSE
 TRUSTY_LIBRARY_BUILDDIR := $(BUILDDIR)/lib
 
 GLOBAL_CRATE_COUNT := 0
-RUST_ANALYZER_CRATES :=
+RUST_ANALYZER_CONTENTS :=
 
 # Host modules required by userspace are built in passing as needed, as the
 # userspace build system respects MODULE_RUST_HOST_LIB. But the kernel may also
@@ -383,28 +383,7 @@ endif
 
 endif # TRUSTY_APPLOADER_ENABLED
 
-
-#
-# Build a rust-project.json for rust-analyzer
-#
-RUST_PROJECT_JSON := $(BUILDDIR)/rust-project.json
-define RUST_PROJECT_JSON_CONTENTS :=
-{
-	"crates": [
-		$(call STRIP_TRAILING_COMMA,$(RUST_ANALYZER_CRATES))
-	]
-}
-endef
-RUST_PROJECT_JSON_CONTENTS := $(subst $(NEWLINE),\n,$(RUST_PROJECT_JSON_CONTENTS))
-RUST_PROJECT_JSON_CONTENTS := $(subst %,%%,$(RUST_PROJECT_JSON_CONTENTS))
-.PHONY: $(RUST_PROJECT_JSON)
-$(RUST_PROJECT_JSON): CONTENTS :=  $(RUST_PROJECT_JSON_CONTENTS)
-$(RUST_PROJECT_JSON):
-	@$(MKDIR)
-	@echo Creating rust-project.json for rust-analyzer
-	$(NOECHO)printf '$(CONTENTS)' > $@
-
-EXTRA_BUILDDEPS += $(RUST_PROJECT_JSON)
+include make/rust-project-json.mk
 
 
 # Restore kernel state
@@ -462,5 +441,5 @@ TEST_PACKAGE_ZIP :=
 RUST_PROJECT_JSON :=
 RUST_PROJECT_JSON_CONTENTS :=
 RUST_USER_TEST_MODULES :=
-RUST_ANALYZER_CRATES :=
+RUST_ANALYZER_CONTENTS :=
 GLOBAL_CRATE_COUNT :=
