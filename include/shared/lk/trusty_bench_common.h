@@ -89,6 +89,7 @@ struct bench_metric_list_node {
     struct bench_metric_node metric;
     const char* name;
     size_t param_idx;
+    size_t nb_params;
     size_t col_sz;
     int64_t (*bench_result)(void);
     trusty_bench_get_formatted_value_callback_t formatted_value_cb;
