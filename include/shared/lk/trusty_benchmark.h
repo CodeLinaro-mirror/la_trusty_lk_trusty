@@ -359,6 +359,7 @@ static inline void trusty_bench_reset_metrics(struct list_node* metric_list,
                     .metric = {0, 0, 0, {INT32_MAX, 0, 0}},                     \
                     .name = STRINGIFY(metric_name),                             \
                     .param_idx = 0,                                             \
+                    .nb_params = 0,                                             \
                     .bench_result =                                             \
                             update_##suite_name##_##bench_name##_##metric_name, \
                     .formatted_value_cb = formatted_value_cb_,                  \
@@ -475,6 +476,7 @@ static inline struct bench_metric_list_node* set_param_metric(
             list_pool[idx].metric = tmp_metric;
             list_pool[idx].name = entry->name;
             list_pool[idx].param_idx = idx_param;
+            list_pool[idx].nb_params = nb_params;
             list_pool[idx].bench_result = entry->bench_result;
             list_pool[idx].formatted_value_cb = entry->formatted_value_cb;
             list_pool[idx].param_name_cb = entry->param_name_cb;
