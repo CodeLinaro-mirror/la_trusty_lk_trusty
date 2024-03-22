@@ -152,6 +152,7 @@ MODULE_SRCS += \
 	$(MUSL_DIR)/src/stdlib/llabs.c \
 	$(MUSL_DIR)/src/stdlib/lldiv.c \
 	$(MUSL_DIR)/src/stdlib/qsort.c \
+	$(MUSL_DIR)/src/string/explicit_bzero.c \
 	$(MUSL_DIR)/src/string/bcmp.c \
 	$(MUSL_DIR)/src/string/memccpy.c \
 	$(MUSL_DIR)/src/string/memmem.c \
