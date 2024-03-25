@@ -22,7 +22,9 @@ TEST_F_SETUP(iovectest) {
     /* Allocate a page of memory. */
     void* user_ptr = (void*)(uintptr_t)_state->buffer_addr;
     ASSERT_EQ(0, vmm_alloc(aspace, "iovectest", PAGE_SIZE, &user_ptr, 0,
-                           VMM_FLAG_VALLOC_SPECIFIC, ARCH_MMU_FLAG_PERM_USER));
+                           VMM_FLAG_VALLOC_SPECIFIC,
+                           ARCH_MMU_FLAG_PERM_USER |
+                                   ARCH_MMU_FLAG_PERM_NO_EXECUTE));
 
     vmm_set_active_aspace(aspace);
 
