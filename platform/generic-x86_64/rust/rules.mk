@@ -8,7 +8,6 @@ MODULE_SRCS += \
 	$(LOCAL_DIR)/src/lib.rs \
 
 MODULE_LIBRARY_DEPS += \
-	external/lk/lib/rust_support \
 	external/rust/crates/acpi \
 	external/rust/crates/log \
 
