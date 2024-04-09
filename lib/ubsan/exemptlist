@@ -80,4 +80,4 @@ src:external/dtc/libfdt/*
 src:frameworks/native/libs/binder/trusty/binder_rpc_unstable/../../libbinder_rpc_unstable.cpp
 src:frameworks/native/libs/binder/ndk/ibinder.cpp
 src:frameworks/native/libs/binder/ndk/parcel.cpp
-src:frameworks/native/libs/binder/trusty/rust/binder_rpc_server/sys/cpp/RpcServerTrustyRust.cpp
+src:frameworks/native/libs/binder/trusty/rust/binder_rpc_server_bindgen/cpp/ARpcServerTrusty.cpp
