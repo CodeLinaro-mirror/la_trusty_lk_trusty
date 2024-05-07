@@ -52,6 +52,10 @@ MODULE_SRCS += \
 	$(LOCAL_DIR)/platform.c \
 	$(LOCAL_DIR)/smc.c \
 
+# smc.h uses a header here, but does not depend on anything else in lib/sm
+MODULE_INCLUDES += \
+	$(TRUSTY_TOP)/trusty/kernel/lib/sm/include \
+
 MODULE_DEPS += \
 	dev/interrupt/arm_gic \
 	dev/timer/arm_generic
