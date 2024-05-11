@@ -32,6 +32,8 @@
 #include <string.h>
 #include <sys/types.h>
 
+#include "debug.h"
+
 #if ARM64_BOOT_PROTOCOL_X0_MEMSIZE || ARCH_ARM
 #include "smc.h"
 #endif
@@ -184,6 +186,8 @@ static void platform_after_vm_init(uint level) {
             return;
         }
     }
+
+    generic_arm64_setup_uart(fdt);
 
     int fdt_gic_offset = fdt_node_offset_by_compatible(fdt, 0, "arm,gic-v3");
     paddr_t gicc = 0; /* gic-v3 does not need a memory mapped gicc */
