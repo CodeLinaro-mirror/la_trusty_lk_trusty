@@ -22,7 +22,9 @@
  */
 
 #![no_std]
-#![feature(c_str_literals)]
+#![feature(cfg_version)]
+// C string literals were stabilized in Rust 1.77
+#![cfg_attr(not(version("1.77")), feature(c_str_literals))]
 
 use acpi::{AcpiHandler, AcpiTables, PhysicalMapping};
 
