@@ -219,7 +219,7 @@ struct trusty_app_notifier {
     struct list_node node;
     status_t (*startup)(struct trusty_app* app);
     status_t (*shutdown)(struct trusty_app* app);
-    status_t (*crash)(struct trusty_app* app, uint32_t reason);
+    status_t (*crash)(struct trusty_app* app, uint32_t reason, bool is_crash);
 };
 
 /*

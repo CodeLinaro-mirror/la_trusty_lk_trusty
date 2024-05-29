@@ -1800,7 +1800,7 @@ err_aspace:
 
 static void __NO_RETURN trusty_app_exit_etc(int status,
                                             uint32_t crash_reason,
-                                            bool report_crash) {
+                                            bool is_crash) {
     status_t ret;
     struct trusty_app* app;
     struct trusty_app_notifier* notifier;
@@ -1836,14 +1836,15 @@ static void __NO_RETURN trusty_app_exit_etc(int status,
             panic("shutdown notifier failed(%d) for app %u, %s\n", ret,
                   app->app_id, app->props.app_name);
     }
-    if (report_crash) {
+    /* Do not report normal exits with exit code 0 */
+    if (is_crash || crash_reason != 0) {
         list_for_every_entry(&app_notifier_list, notifier,
                              struct trusty_app_notifier, node) {
             if (!notifier->crash) {
                 continue;
             }
 
-            ret = notifier->crash(app, crash_reason);
+            ret = notifier->crash(app, crash_reason, is_crash);
             if (ret != NO_ERROR) {
                 panic("crash notifier failed(%d) for app %u, %s\n", ret,
                       app->app_id, app->props.app_name);
@@ -1863,7 +1864,7 @@ static void __NO_RETURN trusty_app_exit_etc(int status,
 
 void trusty_app_exit(int status) {
     /* Report exits with non-zero status as crashes */
-    trusty_app_exit_etc(status, (uint32_t)status, !!status);
+    trusty_app_exit_etc(status, (uint32_t)status, false);
 }
 
 void trusty_app_crash(uint32_t reason) {
