@@ -817,7 +817,7 @@ static status_t arm_ffa_setup(void) {
     if (is_implemented) {
         supports_rx_release = true;
     } else {
-        TRACEF("FFA_RX_RELEASE is not implemented\n");
+        LTRACEF("FFA_RX_RELEASE is not implemented\n");
     }
 
     res = arm_ffa_rxtx_map_is_implemented(&is_implemented, &buf_size_log2);
