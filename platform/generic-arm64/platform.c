@@ -214,7 +214,7 @@ static void platform_after_vm_init(uint level) {
 #else
 #error "Unknown ARM64_BOOT_PROTOCOL"
 #endif
-    dprintf(INFO,
+    dprintf(SPEW,
             "gicc 0x%" PRIxPADDR ", gicd 0x%" PRIxPADDR ", gicr 0x%" PRIxPADDR
             "\n",
             gicc, gicd, gicr);
