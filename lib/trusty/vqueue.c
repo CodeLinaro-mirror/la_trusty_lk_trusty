@@ -26,6 +26,7 @@
 #include <assert.h>
 #include <err.h>
 #include <lib/sm.h>
+#include <lk/pow2.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <sys/types.h>
@@ -42,6 +43,9 @@
 
 #define VQ_LOCK_FLAGS SPIN_LOCK_FLAG_INTERRUPTS
 
+/* Arbitrary limit to ensure vring size doesn't overflow */
+#define VQ_MAX_RING_NUM 256
+
 int vqueue_init(struct vqueue* vq,
                 uint32_t id,
                 ext_mem_client_id_t client_id,
@@ -55,6 +59,16 @@ int vqueue_init(struct vqueue* vq,
     void* vptr = NULL;
 
     DEBUG_ASSERT(vq);
+
+    if (num > VQ_MAX_RING_NUM) {
+        LTRACEF("vring too large: %u\n", num);
+        return ERR_INVALID_ARGS;
+    }
+
+    if (align == 0 || !ispow2(align)) {
+        LTRACEF("bad vring alignment: %lu\n", align);
+        return ERR_INVALID_ARGS;
+    }
 
     vq->vring_sz = vring_size(num, align);
     ret = ext_mem_map_obj_id(vmm_get_kernel_aspace(), "vqueue", client_id,
