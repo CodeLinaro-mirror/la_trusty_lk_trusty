@@ -46,11 +46,18 @@ GLOBAL_INCLUDES += \
 MODULE_DEFINES += \
 	GIC_VERSION=$(GIC_VERSION) \
 
+GENERIC_ARM64_DEBUG ?= SMC_DEBUG_PUTC
+GLOBAL_DEFINES += GENERIC_ARM64_DEBUG_$(GENERIC_ARM64_DEBUG)=1
+
 MODULE_SRCS += \
 	$(LOCAL_DIR)/debug.c \
 	$(LOCAL_DIR)/dtb.c \
 	$(LOCAL_DIR)/platform.c \
 	$(LOCAL_DIR)/smc.c \
+
+# smc.h uses a header here, but does not depend on anything else in lib/sm
+MODULE_INCLUDES += \
+	$(TRUSTY_TOP)/trusty/kernel/lib/sm/include \
 
 MODULE_DEPS += \
 	dev/interrupt/arm_gic \
@@ -74,9 +81,9 @@ MODULE_SRCS += \
 	$(LOCAL_DIR)/smc_service_access_policy.c \
 
 MODULE_DEPS += \
+	$(LKROOT)/lib/device_tree \
 	trusty/kernel/lib/dtb_embedded \
 	trusty/kernel/lib/dtb_service \
 	trusty/kernel/lib/ktipc \
-	external/dtc/libfdt \
 
 include make/module.mk

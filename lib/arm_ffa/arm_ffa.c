@@ -165,7 +165,7 @@ static status_t arm_ffa_call_mem_retrieve_req(uint32_t* total_len,
 
     smc_ret = smc8(SMC_FC_FFA_MEM_RETRIEVE_REQ, len, len, 0, 0, 0, 0, 0);
 
-    int error;
+    long error;
     switch (smc_ret.r0) {
     case SMC_FC_FFA_MEM_RETRIEVE_RESP:
         if (total_len) {
@@ -176,7 +176,7 @@ static status_t arm_ffa_call_mem_retrieve_req(uint32_t* total_len,
         }
         return NO_ERROR;
     case SMC_FC_FFA_ERROR:
-        error = smc_ret.r2;
+        error = (long)smc_ret.r2;
         switch (error) {
         case FFA_ERROR_NOT_SUPPORTED:
             return ERR_NOT_SUPPORTED;
@@ -189,7 +189,7 @@ static status_t arm_ffa_call_mem_retrieve_req(uint32_t* total_len,
         case FFA_ERROR_ABORTED:
             return ERR_CANCELLED;
         default:
-            TRACEF("Unknown error: 0x%x\n", error);
+            TRACEF("Unknown error: 0x%lx\n", error);
             return ERR_NOT_VALID;
         }
     default:
@@ -817,7 +817,7 @@ static status_t arm_ffa_setup(void) {
     if (is_implemented) {
         supports_rx_release = true;
     } else {
-        TRACEF("FFA_RX_RELEASE is not implemented\n");
+        LTRACEF("FFA_RX_RELEASE is not implemented\n");
     }
 
     res = arm_ffa_rxtx_map_is_implemented(&is_implemented, &buf_size_log2);
