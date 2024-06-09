@@ -23,8 +23,8 @@
 
 #include <asm.h>
 
-FUNCTION(smc8)
-    /* Save stack location where r3-r7 smc arguments are stored */
+.macro smc8_hvc8, instr
+    /* Save stack location where r3-r7 smc/hvc arguments are stored */
     mov     r12, sp
 
     /* Save original r4-r7 values as caller expects these to be preserved */
@@ -41,7 +41,7 @@ FUNCTION(smc8)
     /* Load stack based arguments */
     ldmia   r12, {r3-r7}
 
-    smc     #0
+    \instr  #0
 
     /* Restore return address and get return value pointer */
     pop     {r12, lr}
@@ -54,3 +54,10 @@ FUNCTION(smc8)
 
     /* Return */
     bx      lr
+.endm
+
+FUNCTION(smc8)
+    smc8_hvc8 smc
+
+FUNCTION(hvc8)
+    smc8_hvc8 hvc
