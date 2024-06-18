@@ -94,7 +94,9 @@ long smc_sm_api_version(struct smc32_args* args) {
                api_version, sm_api_version_min, sm_api_version);
         api_version = sm_api_version;
     } else {
+        /* Update and lock the version to prevent downgrade */
         sm_api_version = api_version;
+        sm_api_version_min = api_version;
     }
     spin_unlock(&sm_api_version_lock);
 

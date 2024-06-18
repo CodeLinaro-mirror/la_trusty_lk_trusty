@@ -134,7 +134,7 @@ static long smc_get_version_str(struct smc32_args* args) {
     if (index == -1)
         return version_len;
 
-    if ((size_t)index >= version_len)
+    if (index < 0 || (size_t)index >= version_len)
         return SM_ERR_INVALID_PARAMETERS;
 
     return lk_version[index];
