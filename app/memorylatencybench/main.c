@@ -81,11 +81,7 @@ static void get_formatted_value_cb(char* buf,
     }
 }
 
-static uint64_t mem_lat_pmu_evt_arr[] = {PMU_EV_CPU_CYCLES,
-                                         PMU_EV_INST_RETIRED};
-
 BENCH_SETUP(memlatency) {
-    BENCH_INIT_PMU(mem_lat_pmu_evt_arr);
     trusty_bench_get_param_name_cb = &get_param_name_cb_fixed;
     trusty_bench_get_formatted_value_cb = &get_formatted_value_cb;
     memlatency_state_start =
@@ -165,18 +161,6 @@ BENCH_RESULT(memlatency, latency_read, time_micro_seconds) {
 
 BENCH_RESULT(memlatency, latency_write, time_micro_seconds) {
     return bench_get_duration_ns();
-}
-
-BENCH_RESULT(memlatency, latency_read, cycle_counter_0) {
-    return bench_get_pmu_cnt(0);
-}
-
-BENCH_RESULT(memlatency, latency_read, cycle_counter) {
-    return bench_get_pmu_cnt(1);
-}
-
-BENCH_RESULT(memlatency, latency_read, inst_retired) {
-    return bench_get_pmu_cnt(2);
 }
 
 PORT_TEST(memlatency, "com.android.kernel.memorylatency.bench");

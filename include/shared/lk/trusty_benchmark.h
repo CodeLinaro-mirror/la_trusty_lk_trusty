@@ -125,7 +125,6 @@
 #include <stdarg.h>
 #include <stdlib.h>
 
-#include <lib/pmu/pmu_arch.h>
 #include <lib/unittest/unittest.h>
 #include <trusty_log.h>
 #include "trusty_bench_common.h"
@@ -141,10 +140,6 @@
 #include <kernel/mp.h>
 #endif
 #include <uapi/err.h>
-
-#ifdef WITH_TEST_PMU
-#include <lib/pmu/pmu.h>
-#endif
 
 /*
  * A few helper macros for static dispatch
@@ -164,14 +159,10 @@ __BEGIN_CDECLS
  * @last_bench_body_duration:   nanoseconds duration of the last execution of
  *                              the bench body.
  * @cur_param_idx:              index of current parameter in param_array.
- * @pmu:                        state of pmu counters
  */
 static struct benchmark_internal_state {
     int64_t last_bench_body_duration;
     size_t cur_param_idx;
-#ifdef WITH_TEST_PMU
-    struct trusty_pmu_state pmu;
-#endif
 } bench_state;
 
 /**
@@ -393,21 +384,6 @@ static inline void trusty_bench_reset_metrics(struct list_node* metric_list,
     BENCH_RESULT_INNER(suite_name, bench_name, metric_name, \
                        formatted_value_cb, param_name_cb)
 
-#ifdef WITH_TEST_PMU
-/**
- * bench_get_pmu_cnt - convenience function to use in BENCH_RESULT to get
- * the value of a pmu counter for the last bench body execution.
- *
- * Return: The value of a pmu counter of the last completed BENCH body.
- */
-static inline int64_t bench_get_pmu_cnt(size_t idx) {
-    return bench_state.pmu.vals[idx];
-}
-#else
-static inline int64_t bench_get_pmu_cnt(size_t idx) {
-    return 0;
-}
-#endif
 /**
  * BENCH_RESULT             Dispatch BENCH_RESULT Called 3, 4 or 5 parameters.
  * @suite_name:             Identifier of the current suite.
@@ -562,21 +538,6 @@ static inline int get_extended_bench_name(const char* test_name_in,
     return 0;
 }
 
-#ifdef WITH_TEST_PMU
-#define BENCH_INIT_PMU(evt_arr) \
-    init_pmu_state(evt_arr, countof(evt_arr), &bench_state.pmu)
-#define PMU_START() pmu_start(&bench_state.pmu);
-#define PMU_STOP() pmu_stop(&bench_state.pmu);
-#define RESET_PMU() reset_pmu_cnts(&bench_state.pmu)
-#define CLEAN_PMU() clean_pmu(&bench_state.pmu)
-#else
-#define BENCH_INIT_PMU(evt_arr) (void)(evt_arr)
-#define PMU_START()
-#define PMU_STOP()
-#define RESET_PMU()
-#define CLEAN_PMU()
-#endif
-
 /**
  * BENCH_CORE -             Called by both parametrized and unparameterized
  * BENCH for their common part
@@ -628,15 +589,12 @@ static inline int get_extended_bench_name(const char* test_name_in,
         }                                                                       \
         int64_t overhead = trusty_bench_get_overhead();                         \
                                                                                 \
-        PMU_START();                                                            \
         /* Cold Run */                                                          \
         int64_t start_time;                                                     \
         int64_t end_time;                                                       \
         start_time = get_current_time_ns();                                     \
         int64_t res = suite_name##_##bench_name##_inner_##params();             \
         end_time = get_current_time_ns();                                       \
-                                                                                \
-        PMU_STOP();                                                             \
                                                                                 \
         if (res != NO_ERROR) {                                                  \
             TLOGE("ERROR During Cold Run%" PRId64 "\n", res);                   \
@@ -657,17 +615,13 @@ static inline int get_extended_bench_name(const char* test_name_in,
                                                                                 \
         if (!_test_context.hard_fail && _test_context.all_ok) {                 \
             trusty_bench_run_metrics(&metric_list, idx_param, true);            \
-            RESET_PMU();                                                        \
         }                                                                       \
                                                                                 \
         for (size_t idx_run = 0; idx_run < nb_runs; ++idx_run) {                \
             if (!_test_context.hard_fail && _test_context.all_ok) {             \
-                PMU_START();                                                    \
                 start_time = get_current_time_ns();                             \
                 res = suite_name##_##bench_name##_inner_##params();             \
                 end_time = get_current_time_ns();                               \
-                PMU_STOP();                                                     \
-                                                                                \
                 bench_state.last_bench_body_duration = end_time - start_time;   \
                 if (overhead >= bench_state.last_bench_body_duration) {         \
                     TLOGE("Benchmark internal function is too fast %" PRId64    \
@@ -683,7 +637,6 @@ static inline int get_extended_bench_name(const char* test_name_in,
             }                                                                   \
             if (!_test_context.hard_fail && _test_context.all_ok) {             \
                 trusty_bench_run_metrics(&metric_list, idx_param, false);       \
-                RESET_PMU();                                                    \
             }                                                                   \
         }                                                                       \
         suite_name##_teardown();                                                \
@@ -699,8 +652,7 @@ static inline int get_extended_bench_name(const char* test_name_in,
                           STRINGIFY(suite_name),                                \
                           STRINGIFY(bench_name##_##params));                    \
     trusty_bench_get_param_name_cb = NULL;                                      \
-    trusty_bench_get_formatted_value_cb = NULL;                                 \
-    CLEAN_PMU();
+    trusty_bench_get_formatted_value_cb = NULL
 
 /**
  * BENCH_PARAMETERIZED_PTR -Called when BENCH has 5 parameters. This allows

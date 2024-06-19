@@ -24,11 +24,9 @@ LOCAL_DIR := $(GET_LOCAL_DIR)
 
 MODULE := $(LOCAL_DIR)
 
-MODULE_SRCS := $(LOCAL_DIR)/unittest.c
+MODULE_SRCS := \
+	$(LOCAL_DIR)/unittest.c
 
-GLOBAL_INCLUDES += 	$(LOCAL_DIR)/include/ \
-					$(LOCAL_DIR)/../pmu/include/
-
-MODULE_DEPS += trusty/kernel/lib/pmu
+GLOBAL_INCLUDES += $(LOCAL_DIR)/include/
 
 include make/module.mk
