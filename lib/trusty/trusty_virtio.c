@@ -504,7 +504,7 @@ status_t virtio_start(ext_mem_client_id_t client_id,
         goto err_bad_state;
     }
 
-    if ((size_t)descr_sz != vb->descr_size) {
+    if ((size_t)descr_sz != vb->descr_size || descr_sz == 0) {
         LTRACEF("unexpected descriptor size (%zd vs. %zd)\n", (size_t)descr_sz,
                 vb->descr_size);
         ret = ERR_INVALID_ARGS;
