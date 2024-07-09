@@ -309,6 +309,29 @@ static inline void trusty_bench_run_metrics(struct list_node* metric_list,
 }
 
 /**
+ * trusty_bench_check_metrics -        Check if All Metric are within range
+ * after one iteration of bench function for all param/metric in the last BENCH.
+ * @metric_list:        List of metrics aggregated during all BENCH runs.
+ * @param_idx:          Index of the current parameter in the param_array of
+ *                      BENCH.
+ */
+static inline bool trusty_bench_check_metrics(struct list_node* metric_list,
+                                              size_t param_idx) {
+    struct bench_metric_list_node* entry;
+
+    list_for_every_entry(metric_list, entry, struct bench_metric_list_node,
+                         node) {
+        if (param_idx == entry->param_idx) {
+            if (entry->check_results_cb != NULL &&
+                !entry->check_results_cb(entry)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/**
  * trusty_bench_reset_metrics -        Run All Metric Updaters after one
  * iteration of bench function for all param/metric in the last BENCH.
  * @metric_list:        List of metrics aggregated during all BENCH runs.
@@ -353,14 +376,20 @@ static inline void trusty_bench_reset_metrics(struct list_node* metric_list,
  * @suite_name:         Identifier of the current suite.
  * @bench_name:         Unique identifier of the Bench in the suite.
  * @metric_name:        Name of the metric to print in the result table.
- * @formatted_value_cb:        [optional] A callback of
- * trusty_bench_get_formatted_value_callback_t type for formatting the result
- * value to a string
- * @param_name_cb:              [optional] A callback of
- * trusty_bench_get_param_name_callback_t type for formatting the param name
+ * @formatted_value_cb: [optional] A callback of
+ *                      trusty_bench_get_formatted_value_callback_t type
+ *                      for formatting the result
+ *                      value to a string
+ * @param_name_cb:      [optional] A callback of
+ *                      trusty_bench_get_param_name_callback_t type
+ *                      for formatting the param name
+ * @check_results_cb:   [optional] A callback of
+ *                      trusty_bench_check_results_callback_t
+ *                      type for formatting the param name
  */
 #define BENCH_RESULT_INNER(suite_name, bench_name, metric_name,                 \
-                           formatted_value_cb_, param_name_cb_)                 \
+                           formatted_value_cb_, param_name_cb_,                 \
+                           check_results_cb_)                                   \
     static int64_t update_##suite_name##_##bench_name##_##metric_name(void);    \
     static struct bench_metric_list_node                                        \
             suite_name##_##bench_name##_##metric_name##_node = {                \
@@ -372,7 +401,8 @@ static inline void trusty_bench_reset_metrics(struct list_node* metric_list,
                     .bench_result =                                             \
                             update_##suite_name##_##bench_name##_##metric_name, \
                     .formatted_value_cb = formatted_value_cb_,                  \
-                    .param_name_cb = param_name_cb_};                           \
+                    .param_name_cb = param_name_cb_,                            \
+                    .check_results_cb = check_results_cb_};                     \
     __attribute__((constructor)) void                                           \
             suite_name##_##bench_name##_##metric_name##_add(void) {             \
         list_add_tail(&suite_name##_##bench_name##_metric_list,                 \
@@ -383,15 +413,22 @@ static inline void trusty_bench_reset_metrics(struct list_node* metric_list,
 
 /* Dispatch Mechanics for BENCH_RESULT */
 #define BENCH_RESULT_3(suite_name, bench_name, metric_name) \
-    BENCH_RESULT_INNER(suite_name, bench_name, metric_name, 0, 0)
+    BENCH_RESULT_INNER(suite_name, bench_name, metric_name, 0, 0, 0)
+
 #define BENCH_RESULT_4(suite_name, bench_name, metric_name, \
                        formatted_value_cb)                  \
     BENCH_RESULT_INNER(suite_name, bench_name, metric_name, \
-                       formatted_value_cb, 0)
+                       formatted_value_cb, 0, 0)
+
 #define BENCH_RESULT_5(suite_name, bench_name, metric_name, \
                        formatted_value_cb, param_name_cb)   \
     BENCH_RESULT_INNER(suite_name, bench_name, metric_name, \
-                       formatted_value_cb, param_name_cb)
+                       formatted_value_cb, param_name_cb, 0)
+
+#define BENCH_RESULT_6(suite_name, bench_name, metric_name,                 \
+                       formatted_value_cb, param_name_cb, check_results_cb) \
+    BENCH_RESULT_INNER(suite_name, bench_name, metric_name,                 \
+                       formatted_value_cb, param_name_cb, check_results_cb)
 
 #ifdef WITH_TEST_PMU
 /**
@@ -504,6 +541,7 @@ static inline struct bench_metric_list_node* set_param_metric(
             list_pool[idx].bench_result = entry->bench_result;
             list_pool[idx].formatted_value_cb = entry->formatted_value_cb;
             list_pool[idx].param_name_cb = entry->param_name_cb;
+            list_pool[idx].check_results_cb = entry->check_results_cb;
             list_add_tail(parameterized_list, &(list_pool[idx].node));
             ++idx;
         }
@@ -690,6 +728,11 @@ static inline int get_extended_bench_name(const char* test_name_in,
         rc = trusty_bench_multi_cpus_teardown();                                \
         if (rc != NO_ERROR) {                                                   \
             TLOGW("failed to reset CPU affinity: %d\n", rc);                    \
+        }                                                                       \
+                                                                                \
+        if (!trusty_bench_check_metrics(&metric_list, idx_param)) {             \
+            _test_context.all_ok = false;                                       \
+            _test_context.tests_failed++;                                       \
         }                                                                       \
         TEST_END_FUNC();                                                        \
         free(extended_test_name);                                               \
