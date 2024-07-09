@@ -94,6 +94,7 @@ struct bench_metric_list_node {
     int64_t (*bench_result)(void);
     trusty_bench_get_formatted_value_callback_t formatted_value_cb;
     trusty_bench_get_param_name_callback_t param_name_cb;
+    trusty_bench_check_results_callback_t check_results_cb;
 };
 
 /*
