@@ -529,6 +529,14 @@ static inline struct bench_metric_list_node* set_param_metric(
         TLOGE("Failed to Allocate memory for bench_metric_list_node!");
         return NULL;
     }
+
+    // clear parameterized_list from previous runs
+    struct list_node* node = NULL;
+    do {
+        node = list_remove_head(parameterized_list);
+        free(node);
+    } while (node != NULL);
+
     list_for_every_entry(unparameterized_list, entry,
                          struct bench_metric_list_node, node) {
         for (size_t idx_param = 0; idx_param < nb_params; ++idx_param) {
