@@ -81,18 +81,18 @@ static inline void trusty_bench_print_json_metric_list(
         /* print formatted values */
         trusty_bench_sprint_col_stat(
                 buf, sizeof(buf), entry->metric.aggregates[BENCH_AGGREGATE_MIN],
-                entry->name);
+                entry->name, entry->formatted_value_cb);
         trusty_unittest_printf("\"min\": \"%s\",", buf);
         trusty_bench_sprint_col_stat(
                 buf, sizeof(buf), entry->metric.aggregates[BENCH_AGGREGATE_MAX],
-                entry->name);
+                entry->name, entry->formatted_value_cb);
         trusty_unittest_printf("\"max\": \"%s\",", buf);
         trusty_bench_sprint_col_stat(
                 buf, sizeof(buf), entry->metric.aggregates[BENCH_AGGREGATE_AVG],
-                entry->name);
+                entry->name, entry->formatted_value_cb);
         trusty_unittest_printf("\"avg\": \"%s\",", buf);
         trusty_bench_sprint_col_stat(buf, sizeof(buf), entry->metric.cold,
-                                     entry->name);
+                                     entry->name, entry->formatted_value_cb);
         trusty_unittest_printf("\"cold\": \"%s\",", buf);
 
         /* Formatting is conditional to Metric Name, so we always print raw
