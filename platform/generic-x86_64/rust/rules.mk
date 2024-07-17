@@ -10,5 +10,6 @@ MODULE_SRCS += \
 MODULE_LIBRARY_DEPS += \
 	external/rust/crates/acpi \
 	external/rust/crates/log \
+	dev/virtio/vsock-rust \
 
 include make/library.mk
