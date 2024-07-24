@@ -91,6 +91,9 @@ TRUSTY_SDK_LICENSE_DIR := $(TRUSTY_SDK_DIR)/licenses
 TRUSTY_SDK_LICENSE := $(TRUSTY_SDK_DIR)/LICENSE
 TRUSTY_LIBRARY_BUILDDIR := $(BUILDDIR)/lib
 
+GLOBAL_CRATE_COUNT := 0
+RUST_ANALYZER_CONTENTS :=
+
 # Host modules required by userspace are built in passing as needed, as the
 # userspace build system respects MODULE_RUST_HOST_LIB. But the kernel may also
 # need some host modules, e.g. for proc-macro crates. So we explicitly iterate
@@ -106,10 +109,13 @@ $(foreach lib,$(ALLHOSTMODULES),\
 # account for differing licenses across projects.
 TRUSTY_SDK_MODULES := \
 	external/boringssl \
+	external/open-dice \
 	trusty/kernel/lib/libc-ext \
 	trusty/kernel/lib/ubsan \
 	trusty/user/base/interface/hwaes \
+	trusty/user/base/interface/hwbcc \
 	trusty/user/base/interface/hwkey \
+	trusty/user/base/interface/keybox \
 	trusty/user/base/interface/keymaster \
 	trusty/user/base/interface/spi \
 	trusty/user/base/interface/storage \
@@ -117,9 +123,11 @@ TRUSTY_SDK_MODULES := \
 	trusty/user/base/lib/dlmalloc \
 	trusty/user/base/lib/googletest \
 	trusty/user/base/lib/hwaes \
+	trusty/user/base/lib/hwbcc/client \
 	trusty/user/base/lib/hwbcc/rust \
 	trusty/user/base/lib/hwkey \
 	trusty/user/base/lib/hwkey/rust \
+	trusty/user/base/lib/keybox/client \
 	trusty/user/base/lib/keymaster \
 	trusty/user/base/lib/libc-trusty \
 	trusty/user/base/lib/libcxxabi-trusty \
@@ -160,9 +168,6 @@ GLOBAL_USER_RUSTFLAGS += -L dependency=$(TRUSTY_LIBRARY_BUILDDIR)
 # We need the host library dir to pick up recursive dependencies that are proc
 # macros and therefore built in the host build dir.
 GLOBAL_USER_RUSTFLAGS += -L dependency=$(TRUSTY_HOST_LIBRARY_BUILDDIR)
-
-GLOBAL_CRATE_COUNT := 0
-RUST_ANALYZER_CRATES :=
 
 # Save userspace-global variables so we can restore kernel state
 TRUSTY_KERNEL_SAVED_ARCH := $(ARCH)
@@ -383,28 +388,7 @@ endif
 
 endif # TRUSTY_APPLOADER_ENABLED
 
-
-#
-# Build a rust-project.json for rust-analyzer
-#
-RUST_PROJECT_JSON := $(BUILDDIR)/rust-project.json
-define RUST_PROJECT_JSON_CONTENTS :=
-{
-	"crates": [
-		$(call STRIP_TRAILING_COMMA,$(RUST_ANALYZER_CRATES))
-	]
-}
-endef
-RUST_PROJECT_JSON_CONTENTS := $(subst $(NEWLINE),\n,$(RUST_PROJECT_JSON_CONTENTS))
-RUST_PROJECT_JSON_CONTENTS := $(subst %,%%,$(RUST_PROJECT_JSON_CONTENTS))
-.PHONY: $(RUST_PROJECT_JSON)
-$(RUST_PROJECT_JSON): CONTENTS :=  $(RUST_PROJECT_JSON_CONTENTS)
-$(RUST_PROJECT_JSON):
-	@$(MKDIR)
-	@echo Creating rust-project.json for rust-analyzer
-	$(NOECHO)printf '$(CONTENTS)' > $@
-
-EXTRA_BUILDDEPS += $(RUST_PROJECT_JSON)
+include make/rust-project-json.mk
 
 
 # Restore kernel state
@@ -462,5 +446,5 @@ TEST_PACKAGE_ZIP :=
 RUST_PROJECT_JSON :=
 RUST_PROJECT_JSON_CONTENTS :=
 RUST_USER_TEST_MODULES :=
-RUST_ANALYZER_CRATES :=
+RUST_ANALYZER_CONTENTS :=
 GLOBAL_CRATE_COUNT :=

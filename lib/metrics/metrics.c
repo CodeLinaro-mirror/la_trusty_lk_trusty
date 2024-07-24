@@ -57,8 +57,13 @@ static_assert(UUID_STR_SIZE <= METRICS_MAX_APP_ID_LEN);
  *      While in this state we (2) can not consume any events from the channel
  *      (1) can only send one message over the channel. Once a message is sent,
  *      we transition to either %CHAN_STATE_WAITING_CRASH_RESP or
- *      %CHAN_STATE_WAITING_EVENT_DROP_RESP depending on what message was sent.
+ *      %CHAN_STATE_WAITING_EXIT_RESP or %CHAN_STATE_WAITING_EVENT_DROP_RESP
+ *      depending on what message was sent.
  * CHAN_STATE_WAITING_CRASH_RESP:
+ *      In this state we are waiting for a response to a message about an app
+ *      crash.  After receiving the response message, we transition to
+ *      %CHAN_STATE_IDLE state.
+ * CHAN_STATE_WAITING_EXIT_RESP:
  *      In this state we are waiting for a response to a message about an app
  *      crash.  After receiving the response message, we transition to
  *      %CHAN_STATE_IDLE state.
@@ -71,7 +76,8 @@ enum chan_state {
     CHAN_STATE_WAITING_CHAN_READY = 0,
     CHAN_STATE_IDLE = 1,
     CHAN_STATE_WAITING_CRASH_RESP = 2,
-    CHAN_STATE_WAITING_EVENT_DROP_RESP = 3,
+    CHAN_STATE_WAITING_EXIT_RESP = 3,
+    CHAN_STATE_WAITING_EVENT_DROP_RESP = 4,
 };
 
 struct metrics_ctx {
@@ -118,7 +124,7 @@ static int recv_resp(struct handle* chan, uint32_t cmd) {
     }
 
     if (resp.cmd != (cmd | METRICS_CMD_RESP_BIT)) {
-        TRACEF("unknown command received: %u.\n", resp.cmd);
+        TRACEF("unknown command received: %u %u.\n", resp.cmd, cmd);
         return ERR_CMD_UNKNOWN;
     }
 
@@ -151,33 +157,15 @@ static int report_crash(struct handle* chan,
                         struct trusty_app* app,
                         uint32_t crash_reason) {
     int rc;
-    struct metrics_req req;
-    struct metrics_report_crash_req args;
-    char payload[METRICS_MAX_APP_ID_LEN];
-    size_t uuid_str_len;
-    size_t app_name_len;
-    size_t payload_len;
+    struct metrics_req req = {};
+    struct metrics_report_crash_req args = {};
     size_t total_len;
 
     DEBUG_ASSERT(is_mutex_held(&ctx_lock));
 
-    memset(payload, 0, METRICS_MAX_APP_ID_LEN);
-
-    /* Format of the payload is "<UUID>:<app name>". */
-    uuid_to_str(&app->props.uuid, payload);
-    uuid_str_len = strnlen(payload, UUID_STR_SIZE);
-    assert(uuid_str_len == UUID_STR_SIZE - 1);
-
-    /* Delimiter between UUID value and app name */
-    payload[uuid_str_len] = ':';
-
-    app_name_len = strnlen(app->props.app_name, APP_NAME_MAX_SIZE);
-    memcpy(&payload[UUID_STR_SIZE], app->props.app_name, app_name_len);
-    payload_len = UUID_STR_SIZE + app_name_len;
-    assert(payload_len <= METRICS_MAX_APP_ID_LEN);
+    uuid_to_str(&app->props.uuid, args.app_id);
 
     req.cmd = METRICS_CMD_REPORT_CRASH;
-    args.app_id_len = payload_len;
     args.crash_reason = crash_reason;
 
     struct iovec_kern iovs[] = {
@@ -189,9 +177,45 @@ static int report_crash(struct handle* chan,
                     .iov_base = &args,
                     .iov_len = sizeof(args),
             },
+    };
+    struct ipc_msg_kern ipc_msg = {
+            .num_iov = countof(iovs),
+            .iov = iovs,
+    };
+
+    total_len = sizeof(req) + sizeof(args);
+    rc = send_req(chan, &ipc_msg, total_len);
+    if (rc != NO_ERROR) {
+        TRACEF("failed (%d) report app crash\n", rc);
+        return rc;
+    }
+
+    return NO_ERROR;
+}
+
+static int report_exit(struct handle* chan,
+                        struct trusty_app* app,
+                        uint32_t exit_code) {
+    int rc;
+    struct metrics_req req = {};
+    struct metrics_report_exit_req args = {};
+    size_t total_len;
+
+    DEBUG_ASSERT(is_mutex_held(&ctx_lock));
+
+    uuid_to_str(&app->props.uuid, args.app_id);
+
+    req.cmd = METRICS_CMD_REPORT_EXIT;
+    args.exit_code = exit_code;
+
+    struct iovec_kern iovs[] = {
             {
-                    .iov_base = payload,
-                    .iov_len = payload_len,
+                    .iov_base = &req,
+                    .iov_len = sizeof(req),
+            },
+            {
+                    .iov_base = &args,
+                    .iov_len = sizeof(args),
             },
     };
     struct ipc_msg_kern ipc_msg = {
@@ -199,10 +223,10 @@ static int report_crash(struct handle* chan,
             .iov = iovs,
     };
 
-    total_len = sizeof(req) + sizeof(args) + payload_len;
+    total_len = sizeof(req) + sizeof(args);
     rc = send_req(chan, &ipc_msg, total_len);
     if (rc != NO_ERROR) {
-        TRACEF("failed (%d) report app crash\n", rc);
+        TRACEF("failed (%d) report app exit\n", rc);
         return rc;
     }
 
@@ -236,7 +260,7 @@ static int report_event_drop(struct handle* chan) {
     return NO_ERROR;
 }
 
-static int on_ta_crash(struct trusty_app* app, uint32_t reason) {
+static int on_ta_crash(struct trusty_app* app, uint32_t reason, bool is_crash) {
     int rc;
 
     mutex_acquire(&ctx_lock);
@@ -253,13 +277,19 @@ static int on_ta_crash(struct trusty_app* app, uint32_t reason) {
         goto out;
     }
 
-    rc = report_crash(ctx.chan, app, reason);
+    if(is_crash) {
+        rc = report_crash(ctx.chan, app, reason);
+        ctx.chan_state = CHAN_STATE_WAITING_CRASH_RESP;
+    }
+    else {
+        rc = report_exit(ctx.chan, app, reason);
+        ctx.chan_state = CHAN_STATE_WAITING_EXIT_RESP;
+    }
     if (rc != NO_ERROR) {
         TRACEF("failed (%d) report app crash\n", rc);
         goto err;
     }
 
-    ctx.chan_state = CHAN_STATE_WAITING_CRASH_RESP;
     goto out;
 
 err:
@@ -312,6 +342,32 @@ static void handle_chan(struct dpc* work) {
         }
 
         rc = recv_resp(ctx.chan, METRICS_CMD_REPORT_CRASH);
+        if (rc != NO_ERROR) {
+            TRACEF("failed (%d) receive response\n", rc);
+            goto err;
+        }
+
+        ctx.chan_state = CHAN_STATE_IDLE;
+
+        if (ctx.event_dropped) {
+            rc = report_event_drop(ctx.chan);
+            if (rc != NO_ERROR) {
+                TRACEF("failed (%d) report event drop\n", rc);
+                goto err;
+            }
+            ctx.chan_state = CHAN_STATE_WAITING_EVENT_DROP_RESP;
+            goto out;
+        }
+
+        goto out;
+
+    case CHAN_STATE_WAITING_EXIT_RESP:
+        if (!(event & IPC_HANDLE_POLL_MSG)) {
+            TRACEF("unexpected channel event: 0x%x\n", event);
+            goto err;
+        }
+
+        rc = recv_resp(ctx.chan, METRICS_CMD_REPORT_EXIT);
         if (rc != NO_ERROR) {
             TRACEF("failed (%d) receive response\n", rc);
             goto err;

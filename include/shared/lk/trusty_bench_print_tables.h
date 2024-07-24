@@ -181,12 +181,14 @@ static inline void trusty_bench_compute_widths(struct list_node* metric_list,
 
         if (nb_params > 1 || trusty_bench_nb_cpu > 1) {
             if (entry->param_name_cb) {
-                entry->param_name_cb(buf, sizeof(buf), entry->param_idx);
+                entry->param_name_cb(buf, sizeof(buf),
+                                     entry->param_idx % entry->nb_params);
             } else if (trusty_bench_get_param_name_cb) {
-                trusty_bench_get_param_name_cb(buf, sizeof(buf),
-                                               entry->param_idx);
+                trusty_bench_get_param_name_cb(
+                        buf, sizeof(buf), entry->param_idx % entry->nb_params);
             } else {
-                snprintf(buf, sizeof(buf), "%zu", entry->param_idx);
+                snprintf(buf, sizeof(buf), "%zu",
+                         entry->param_idx % entry->nb_params);
             }
             size_t param_name_width = strnlen(buf, sizeof(buf));
 
@@ -210,7 +212,7 @@ static inline void trusty_bench_compute_widths(struct list_node* metric_list,
         /* Get the size of the max value */
         trusty_bench_sprint_col_stat(
                 buf, sizeof(buf), entry->metric.aggregates[BENCH_AGGREGATE_MAX],
-                entry->name);
+                entry->name, entry->formatted_value_cb);
         trusty_bench_max_column_width =
                 MAX(strnlen(buf, sizeof(buf)), trusty_bench_max_column_width);
         trusty_bench_max_metric_digit_width = MAX(
@@ -219,11 +221,12 @@ static inline void trusty_bench_compute_widths(struct list_node* metric_list,
         /* Get the size of the min value, because aggregates are signed */
         trusty_bench_sprint_col_stat(
                 buf, sizeof(buf), entry->metric.aggregates[BENCH_AGGREGATE_MIN],
-                entry->name);
+                entry->name, entry->formatted_value_cb);
         trusty_bench_max_column_width =
                 MAX(strnlen(buf, sizeof(buf)), trusty_bench_max_column_width);
         trusty_bench_max_metric_digit_width = MAX(
                 trusty_bench_max_metric_digit_width, strnlen(buf, sizeof(buf)));
+        column_width = MAX(column_width, trusty_bench_max_metric_digit_width);
 
         /* Check Column is not too big */
         if (trusty_bench_max_column_width > BENCH_MAX_COL_SIZE) {
@@ -253,11 +256,14 @@ static inline void trusty_bench_print_params(struct list_node* metric_list) {
         char buf[BENCH_MAX_COL_SIZE];
 
         if (entry->param_name_cb) {
-            entry->param_name_cb(buf, sizeof(buf), entry->param_idx);
+            entry->param_name_cb(buf, sizeof(buf),
+                                 entry->param_idx % entry->nb_params);
         } else if (trusty_bench_get_param_name_cb) {
-            trusty_bench_get_param_name_cb(buf, sizeof(buf), entry->param_idx);
+            trusty_bench_get_param_name_cb(buf, sizeof(buf),
+                                           entry->param_idx % entry->nb_params);
         } else {
-            snprintf(buf, sizeof(buf), "%zu", entry->param_idx);
+            snprintf(buf, sizeof(buf), "%zu",
+                     entry->param_idx % entry->nb_params);
         }
         trusty_bench_print_col_header(entry->col_sz, buf, true);
     }
@@ -411,12 +417,14 @@ static inline void trusty_bench_print_vertical_metric_list(
             char buf[BENCH_MAX_COL_SIZE];
 
             if (entry->param_name_cb) {
-                entry->param_name_cb(buf, sizeof(buf), entry->param_idx);
+                entry->param_name_cb(buf, sizeof(buf),
+                                     entry->param_idx % entry->nb_params);
             } else if (trusty_bench_get_param_name_cb) {
-                trusty_bench_get_param_name_cb(buf, sizeof(buf),
-                                               entry->param_idx);
+                trusty_bench_get_param_name_cb(
+                        buf, sizeof(buf), entry->param_idx % entry->nb_params);
             } else {
-                snprintf(buf, sizeof(buf), "%zu", entry->param_idx);
+                snprintf(buf, sizeof(buf), "%zu",
+                         entry->param_idx % entry->nb_params);
             }
             trusty_bench_print_col_header(trusty_bench_max_param_name_width,
                                           buf, false);

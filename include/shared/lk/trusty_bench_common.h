@@ -89,10 +89,12 @@ struct bench_metric_list_node {
     struct bench_metric_node metric;
     const char* name;
     size_t param_idx;
+    size_t nb_params;
     size_t col_sz;
     int64_t (*bench_result)(void);
     trusty_bench_get_formatted_value_callback_t formatted_value_cb;
     trusty_bench_get_param_name_callback_t param_name_cb;
+    trusty_bench_check_results_callback_t check_results_cb;
 };
 
 /*
@@ -181,15 +183,20 @@ static inline bool trusty_bench_validate_numeric(const char* s) {
  * @metric_name:        Name of the metric for which this value is to be
  *                      formatted
  */
-static inline void trusty_bench_sprint_col_stat(char* buffer,
-                                                size_t buffer_len,
-                                                int64_t val,
-                                                const char* metric_name) {
-    if (trusty_bench_get_formatted_value_cb == NULL) {
+static inline void trusty_bench_sprint_col_stat(
+        char* buffer,
+        size_t buffer_len,
+        int64_t val,
+        const char* metric_name,
+        trusty_bench_get_formatted_value_callback_t value_format_cb) {
+    if (value_format_cb == NULL) {
+        value_format_cb = trusty_bench_get_formatted_value_cb;
+    }
+
+    if (value_format_cb == NULL) {
         snprintf(buffer, buffer_len, "%" PRId64, val);
     } else {
-        trusty_bench_get_formatted_value_cb(buffer, buffer_len, val,
-                                            metric_name);
+        value_format_cb(buffer, buffer_len, val, metric_name);
         EXPECT_EQ(trusty_bench_validate_numeric(buffer), true,
                   "%s is not a valid double representation.\n", buffer);
     }

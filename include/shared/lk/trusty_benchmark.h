@@ -125,6 +125,7 @@
 #include <stdarg.h>
 #include <stdlib.h>
 
+#include <lib/pmu/pmu_arch.h>
 #include <lib/unittest/unittest.h>
 #include <trusty_log.h>
 #include "trusty_bench_common.h"
@@ -140,6 +141,10 @@
 #include <kernel/mp.h>
 #endif
 #include <uapi/err.h>
+
+#ifdef WITH_TEST_PMU
+#include <lib/pmu/pmu.h>
+#endif
 
 /*
  * A few helper macros for static dispatch
@@ -159,10 +164,14 @@ __BEGIN_CDECLS
  * @last_bench_body_duration:   nanoseconds duration of the last execution of
  *                              the bench body.
  * @cur_param_idx:              index of current parameter in param_array.
+ * @pmu:                        state of pmu counters
  */
 static struct benchmark_internal_state {
     int64_t last_bench_body_duration;
     size_t cur_param_idx;
+#ifdef WITH_TEST_PMU
+    struct trusty_pmu_state pmu;
+#endif
 } bench_state;
 
 /**
@@ -300,6 +309,29 @@ static inline void trusty_bench_run_metrics(struct list_node* metric_list,
 }
 
 /**
+ * trusty_bench_check_metrics -        Check if All Metric are within range
+ * after one iteration of bench function for all param/metric in the last BENCH.
+ * @metric_list:        List of metrics aggregated during all BENCH runs.
+ * @param_idx:          Index of the current parameter in the param_array of
+ *                      BENCH.
+ */
+static inline bool trusty_bench_check_metrics(struct list_node* metric_list,
+                                              size_t param_idx) {
+    struct bench_metric_list_node* entry;
+
+    list_for_every_entry(metric_list, entry, struct bench_metric_list_node,
+                         node) {
+        if (param_idx == entry->param_idx) {
+            if (entry->check_results_cb != NULL &&
+                !entry->check_results_cb(entry)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/**
  * trusty_bench_reset_metrics -        Run All Metric Updaters after one
  * iteration of bench function for all param/metric in the last BENCH.
  * @metric_list:        List of metrics aggregated during all BENCH runs.
@@ -344,14 +376,20 @@ static inline void trusty_bench_reset_metrics(struct list_node* metric_list,
  * @suite_name:         Identifier of the current suite.
  * @bench_name:         Unique identifier of the Bench in the suite.
  * @metric_name:        Name of the metric to print in the result table.
- * @formatted_value_cb:        [optional] A callback of
- * trusty_bench_get_formatted_value_callback_t type for formatting the result
- * value to a string
- * @param_name_cb:              [optional] A callback of
- * trusty_bench_get_param_name_callback_t type for formatting the param name
+ * @formatted_value_cb: [optional] A callback of
+ *                      trusty_bench_get_formatted_value_callback_t type
+ *                      for formatting the result
+ *                      value to a string
+ * @param_name_cb:      [optional] A callback of
+ *                      trusty_bench_get_param_name_callback_t type
+ *                      for formatting the param name
+ * @check_results_cb:   [optional] A callback of
+ *                      trusty_bench_check_results_callback_t
+ *                      type for formatting the param name
  */
 #define BENCH_RESULT_INNER(suite_name, bench_name, metric_name,                 \
-                           formatted_value_cb_, param_name_cb_)                 \
+                           formatted_value_cb_, param_name_cb_,                 \
+                           check_results_cb_)                                   \
     static int64_t update_##suite_name##_##bench_name##_##metric_name(void);    \
     static struct bench_metric_list_node                                        \
             suite_name##_##bench_name##_##metric_name##_node = {                \
@@ -359,10 +397,12 @@ static inline void trusty_bench_reset_metrics(struct list_node* metric_list,
                     .metric = {0, 0, 0, {INT32_MAX, 0, 0}},                     \
                     .name = STRINGIFY(metric_name),                             \
                     .param_idx = 0,                                             \
+                    .nb_params = 0,                                             \
                     .bench_result =                                             \
                             update_##suite_name##_##bench_name##_##metric_name, \
                     .formatted_value_cb = formatted_value_cb_,                  \
-                    .param_name_cb = param_name_cb_};                           \
+                    .param_name_cb = param_name_cb_,                            \
+                    .check_results_cb = check_results_cb_};                     \
     __attribute__((constructor)) void                                           \
             suite_name##_##bench_name##_##metric_name##_add(void) {             \
         list_add_tail(&suite_name##_##bench_name##_metric_list,                 \
@@ -373,16 +413,38 @@ static inline void trusty_bench_reset_metrics(struct list_node* metric_list,
 
 /* Dispatch Mechanics for BENCH_RESULT */
 #define BENCH_RESULT_3(suite_name, bench_name, metric_name) \
-    BENCH_RESULT_INNER(suite_name, bench_name, metric_name, 0, 0)
+    BENCH_RESULT_INNER(suite_name, bench_name, metric_name, 0, 0, 0)
+
 #define BENCH_RESULT_4(suite_name, bench_name, metric_name, \
                        formatted_value_cb)                  \
     BENCH_RESULT_INNER(suite_name, bench_name, metric_name, \
-                       formatted_value_cb, 0)
+                       formatted_value_cb, 0, 0)
+
 #define BENCH_RESULT_5(suite_name, bench_name, metric_name, \
                        formatted_value_cb, param_name_cb)   \
     BENCH_RESULT_INNER(suite_name, bench_name, metric_name, \
-                       formatted_value_cb, param_name_cb)
+                       formatted_value_cb, param_name_cb, 0)
 
+#define BENCH_RESULT_6(suite_name, bench_name, metric_name,                 \
+                       formatted_value_cb, param_name_cb, check_results_cb) \
+    BENCH_RESULT_INNER(suite_name, bench_name, metric_name,                 \
+                       formatted_value_cb, param_name_cb, check_results_cb)
+
+#ifdef WITH_TEST_PMU
+/**
+ * bench_get_pmu_cnt - convenience function to use in BENCH_RESULT to get
+ * the value of a pmu counter for the last bench body execution.
+ *
+ * Return: The value of a pmu counter of the last completed BENCH body.
+ */
+static inline int64_t bench_get_pmu_cnt(size_t idx) {
+    return bench_state.pmu.vals[idx];
+}
+#else
+static inline int64_t bench_get_pmu_cnt(size_t idx) {
+    return 0;
+}
+#endif
 /**
  * BENCH_RESULT             Dispatch BENCH_RESULT Called 3, 4 or 5 parameters.
  * @suite_name:             Identifier of the current suite.
@@ -467,6 +529,14 @@ static inline struct bench_metric_list_node* set_param_metric(
         TLOGE("Failed to Allocate memory for bench_metric_list_node!");
         return NULL;
     }
+
+    // clear parameterized_list from previous runs
+    struct list_node* node = NULL;
+    do {
+        node = list_remove_head(parameterized_list);
+        free(node);
+    } while (node != NULL);
+
     list_for_every_entry(unparameterized_list, entry,
                          struct bench_metric_list_node, node) {
         for (size_t idx_param = 0; idx_param < nb_params; ++idx_param) {
@@ -475,9 +545,11 @@ static inline struct bench_metric_list_node* set_param_metric(
             list_pool[idx].metric = tmp_metric;
             list_pool[idx].name = entry->name;
             list_pool[idx].param_idx = idx_param;
+            list_pool[idx].nb_params = nb_params;
             list_pool[idx].bench_result = entry->bench_result;
             list_pool[idx].formatted_value_cb = entry->formatted_value_cb;
             list_pool[idx].param_name_cb = entry->param_name_cb;
+            list_pool[idx].check_results_cb = entry->check_results_cb;
             list_add_tail(parameterized_list, &(list_pool[idx].node));
             ++idx;
         }
@@ -536,6 +608,21 @@ static inline int get_extended_bench_name(const char* test_name_in,
     return 0;
 }
 
+#ifdef WITH_TEST_PMU
+#define BENCH_INIT_PMU(evt_arr) \
+    init_pmu_state(evt_arr, countof(evt_arr), &bench_state.pmu)
+#define PMU_START() pmu_start(&bench_state.pmu);
+#define PMU_STOP() pmu_stop(&bench_state.pmu);
+#define RESET_PMU() reset_pmu_cnts(&bench_state.pmu)
+#define CLEAN_PMU() clean_pmu(&bench_state.pmu)
+#else
+#define BENCH_INIT_PMU(evt_arr) (void)(evt_arr)
+#define PMU_START()
+#define PMU_STOP()
+#define RESET_PMU()
+#define CLEAN_PMU()
+#endif
+
 /**
  * BENCH_CORE -             Called by both parametrized and unparameterized
  * BENCH for their common part
@@ -587,12 +674,15 @@ static inline int get_extended_bench_name(const char* test_name_in,
         }                                                                       \
         int64_t overhead = trusty_bench_get_overhead();                         \
                                                                                 \
+        PMU_START();                                                            \
         /* Cold Run */                                                          \
         int64_t start_time;                                                     \
         int64_t end_time;                                                       \
         start_time = get_current_time_ns();                                     \
         int64_t res = suite_name##_##bench_name##_inner_##params();             \
         end_time = get_current_time_ns();                                       \
+                                                                                \
+        PMU_STOP();                                                             \
                                                                                 \
         if (res != NO_ERROR) {                                                  \
             TLOGE("ERROR During Cold Run%" PRId64 "\n", res);                   \
@@ -613,13 +703,17 @@ static inline int get_extended_bench_name(const char* test_name_in,
                                                                                 \
         if (!_test_context.hard_fail && _test_context.all_ok) {                 \
             trusty_bench_run_metrics(&metric_list, idx_param, true);            \
+            RESET_PMU();                                                        \
         }                                                                       \
                                                                                 \
         for (size_t idx_run = 0; idx_run < nb_runs; ++idx_run) {                \
             if (!_test_context.hard_fail && _test_context.all_ok) {             \
+                PMU_START();                                                    \
                 start_time = get_current_time_ns();                             \
                 res = suite_name##_##bench_name##_inner_##params();             \
                 end_time = get_current_time_ns();                               \
+                PMU_STOP();                                                     \
+                                                                                \
                 bench_state.last_bench_body_duration = end_time - start_time;   \
                 if (overhead >= bench_state.last_bench_body_duration) {         \
                     TLOGE("Benchmark internal function is too fast %" PRId64    \
@@ -635,12 +729,18 @@ static inline int get_extended_bench_name(const char* test_name_in,
             }                                                                   \
             if (!_test_context.hard_fail && _test_context.all_ok) {             \
                 trusty_bench_run_metrics(&metric_list, idx_param, false);       \
+                RESET_PMU();                                                    \
             }                                                                   \
         }                                                                       \
         suite_name##_teardown();                                                \
         rc = trusty_bench_multi_cpus_teardown();                                \
         if (rc != NO_ERROR) {                                                   \
             TLOGW("failed to reset CPU affinity: %d\n", rc);                    \
+        }                                                                       \
+                                                                                \
+        if (!trusty_bench_check_metrics(&metric_list, idx_param)) {             \
+            _test_context.all_ok = false;                                       \
+            _test_context.tests_failed++;                                       \
         }                                                                       \
         TEST_END_FUNC();                                                        \
         free(extended_test_name);                                               \
@@ -650,7 +750,8 @@ static inline int get_extended_bench_name(const char* test_name_in,
                           STRINGIFY(suite_name),                                \
                           STRINGIFY(bench_name##_##params));                    \
     trusty_bench_get_param_name_cb = NULL;                                      \
-    trusty_bench_get_formatted_value_cb = NULL
+    trusty_bench_get_formatted_value_cb = NULL;                                 \
+    CLEAN_PMU();
 
 /**
  * BENCH_PARAMETERIZED_PTR -Called when BENCH has 5 parameters. This allows

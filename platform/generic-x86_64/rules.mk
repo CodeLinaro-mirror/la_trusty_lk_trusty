@@ -27,8 +27,8 @@ MODULE_SRCS += \
 	$(LOCAL_DIR)/platform.c \
 
 MODULE_DEPS += \
+	$(LOCAL_DIR)/rust \
 	dev/interrupt/x86_lapic \
 	dev/timer/x86_generic \
-	dev/virtio/vsock-rust \
 
 include make/module.mk

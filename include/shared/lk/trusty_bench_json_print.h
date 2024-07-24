@@ -66,31 +66,33 @@ static inline void trusty_bench_print_json_metric_list(
         trusty_unittest_printf("{");
         trusty_unittest_printf("\"metric_name\": \"%s\", ", entry->name);
         if (nb_params > 1 || trusty_bench_nb_cpu > 1) {
-            trusty_unittest_printf("\"param_id\": %zu, ", entry->param_idx);
+            trusty_unittest_printf("\"param_id\": %zu, ",
+                                   entry->param_idx % entry->nb_params);
             if (entry->param_name_cb) {
-                entry->param_name_cb(buf, sizeof(buf), entry->param_idx);
+                entry->param_name_cb(buf, sizeof(buf),
+                                     entry->param_idx % entry->nb_params);
                 trusty_unittest_printf("\"param_name\": \"%s\", ", buf);
             } else if (trusty_bench_get_param_name_cb) {
-                trusty_bench_get_param_name_cb(buf, sizeof(buf),
-                                               entry->param_idx);
+                trusty_bench_get_param_name_cb(
+                        buf, sizeof(buf), entry->param_idx % entry->nb_params);
                 trusty_unittest_printf("\"param_name\": \"%s\", ", buf);
             }
         }
         /* print formatted values */
         trusty_bench_sprint_col_stat(
                 buf, sizeof(buf), entry->metric.aggregates[BENCH_AGGREGATE_MIN],
-                entry->name);
+                entry->name, entry->formatted_value_cb);
         trusty_unittest_printf("\"min\": \"%s\",", buf);
         trusty_bench_sprint_col_stat(
                 buf, sizeof(buf), entry->metric.aggregates[BENCH_AGGREGATE_MAX],
-                entry->name);
+                entry->name, entry->formatted_value_cb);
         trusty_unittest_printf("\"max\": \"%s\",", buf);
         trusty_bench_sprint_col_stat(
                 buf, sizeof(buf), entry->metric.aggregates[BENCH_AGGREGATE_AVG],
-                entry->name);
+                entry->name, entry->formatted_value_cb);
         trusty_unittest_printf("\"avg\": \"%s\",", buf);
         trusty_bench_sprint_col_stat(buf, sizeof(buf), entry->metric.cold,
-                                     entry->name);
+                                     entry->name, entry->formatted_value_cb);
         trusty_unittest_printf("\"cold\": \"%s\",", buf);
 
         /* Formatting is conditional to Metric Name, so we always print raw

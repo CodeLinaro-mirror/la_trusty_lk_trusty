@@ -145,25 +145,70 @@ static int mmu_test_execute_thread_func(void* arg)
     return 0;
 }
 
+/*
+ * Executes 'mmutest_arch_nop' code from a memory mapped with the passed flags.
+ * To simplify test writing, this first creates a writable allocation and vmm
+ * mapping before making a second mapping with the requested arch_mmu_flags and
+ * executing the test thread.  This avoids violating W^X semantics which are
+ * enforced on some architectures.
+ */
 static int mmu_test_execute(uint arch_mmu_flags) {
+    const size_t len = mmutest_arch_nop_end - mmutest_arch_nop;
+    const size_t alloc_len = round_up(len, PAGE_SIZE);
+    vmm_aspace_t* aspace = vmm_get_kernel_aspace();
+    struct obj_ref vmm_obj_ref = OBJ_REF_INITIAL_VALUE(vmm_obj_ref);
+    struct vmm_obj* vmm_obj = NULL;
+    void *ptr = NULL, *execute_ptr = NULL;
+    uint arch_mmu_flags_query;
     int ret;
-    void* ptr;
-    size_t len;
 
-    ret = mmutest_alloc(&ptr, arch_mmu_flags);
-    if (ret) {
-        return ret;
-    }
+    /* Allocate pages to hold the test code and create writable mapping */
+    ret = pmm_alloc(&vmm_obj, &vmm_obj_ref, alloc_len / PAGE_SIZE,
+                    PMM_ALLOC_FLAG_CONTIGUOUS, 0);
+    ASSERT_EQ(NO_ERROR, ret, "pmm_alloc failed\n");
 
-    len = mmutest_arch_nop_end - mmutest_arch_nop;
+    ret = vmm_alloc_obj(aspace, "mmutest_w", vmm_obj, 0, alloc_len, &ptr, 0, 0,
+                        ARCH_MMU_FLAG_PERM_NO_EXECUTE);
+    ASSERT_EQ(NO_ERROR, ret, "vmm_alloc_obj failed\n");
 
+    /* Populate the memory */
     memcpy(ptr, mmutest_arch_nop, len);
     arch_sync_cache_range((addr_t)ptr, len);
 
-    ret = mmutest_run_in_thread("mmu_test_execute",
-                                mmu_test_execute_thread_func, ptr);
+    /* Now create a new mapping with the desired test arch_mmu_flags */
+    ret = vmm_alloc_obj(aspace, "mmutest_flags", vmm_obj, 0, alloc_len,
+                        &execute_ptr, 0, 0, arch_mmu_flags);
+    ASSERT_EQ(NO_ERROR, ret, "vmm_alloc_obj failed\n");
 
-    vmm_free_region(vmm_get_kernel_aspace(), (vaddr_t)ptr);
+    /* Ensure the new mapping reflects the initialised memory */
+    EXPECT_EQ(0, memcmp(ptr, execute_ptr, alloc_len),
+              "mapping contents mismatch\n");
+
+    /* Double check the flags are as expected on the new memory */
+    arch_mmu_query(&aspace->arch_aspace, (vaddr_t)execute_ptr, NULL,
+                   &arch_mmu_flags_query);
+    ASSERT_EQ(arch_mmu_flags_query, arch_mmu_flags,
+              "arch_mmu_query, 0x%x, does not match requested flags, 0x%x\n",
+              arch_mmu_flags_query, arch_mmu_flags);
+
+    /* Execute the test */
+    ret = mmutest_run_in_thread("mmu_test_execute",
+                                mmu_test_execute_thread_func, execute_ptr);
+
+test_abort:
+    if (execute_ptr) {
+        int tmp_ret = vmm_free_region(aspace, (vaddr_t)execute_ptr);
+        EXPECT_EQ(NO_ERROR, tmp_ret, "vmm_free_region failed\n");
+    }
+
+    if (ptr) {
+        int tmp_ret = vmm_free_region(aspace, (vaddr_t)ptr);
+        EXPECT_EQ(NO_ERROR, tmp_ret, "vmm_free_region failed\n");
+    }
+
+    if (vmm_obj) {
+        vmm_obj_del_ref(vmm_obj, &vmm_obj_ref);
+    }
 
     return ret;
 }
@@ -215,7 +260,7 @@ TEST_P(mmutestvmm, vmm_alloc) {
     int ret;
     void* ptr = NULL;
     ret = vmm_alloc(_state->aspace, "mmutest", _state->allocation_size, &ptr, 0,
-                    0, 0);
+                    0, ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     EXPECT_EQ(NO_ERROR, ret);
     EXPECT_NE(NULL, ptr);
     ret = vmm_free_region(_state->aspace, (vaddr_t)ptr);
@@ -228,7 +273,8 @@ TEST_P(mmutestvmm, vmm_alloc_contiguous) {
     void* ptr = NULL;
     ret = vmm_alloc_contiguous(_state->aspace, "mmutest",
                                _state->allocation_size, &ptr,
-                               log2_uint(_state->allocation_size), 0, 0);
+                               log2_uint(_state->allocation_size), 0,
+                               ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     EXPECT_EQ(NO_ERROR, ret);
     EXPECT_NE(NULL, ptr);
     ret = vmm_free_region(_state->aspace, (vaddr_t)ptr);
@@ -291,7 +337,7 @@ TEST(mmutest, alloc_last_kernel_page) {
     ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr1, 0,
                     VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_START_GUARD |
                             VMM_FLAG_NO_END_GUARD,
-                    0);
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     /* TODO: allow this to fail as page could already be in use */
     ASSERT_EQ(NO_ERROR, ret, "vmm_alloc failed last page\n");
 
@@ -305,18 +351,21 @@ TEST(mmutest, alloc_last_kernel_page) {
     vmm_obj_slice_release(&slice);
 
     /* Allocate page anywhere, while the last page is allocated. */
-    ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr2, 0, 0, 0);
+    ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr2, 0, 0,
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(NO_ERROR, ret, "vmm_alloc failed anywhere page\n");
 
     /* Try to allocate last kernel aspace page again, should fail */
     ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr1, 0,
-                    VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_END_GUARD, 0);
+                    VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_END_GUARD,
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     EXPECT_EQ(ERR_NO_MEMORY, ret, "vmm_alloc last page\n");
 
     /* Allocate 2nd last kernel aspace page, while last page is allocated. */
     ptr3 = (void*)(aspace->base + (aspace->size - 2 * PAGE_SIZE));
     ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr3, 0,
-                    VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_END_GUARD, 0);
+                    VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_END_GUARD,
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     /* TODO: allow this to fail as page could already be in use */
     ASSERT_EQ(NO_ERROR, ret, "vmm_alloc failed 2nd last page\n");
 
@@ -330,19 +379,21 @@ TEST(mmutest, alloc_last_kernel_page) {
 
     /* Try to allocate last page without VMM_FLAG_NO_END_GUARD flag */
     ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr1, 0,
-                    VMM_FLAG_VALLOC_SPECIFIC, 0);
+                    VMM_FLAG_VALLOC_SPECIFIC, ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(ERR_OUT_OF_RANGE, ret, "vmm_alloc succeeded unexpectedly\n");
 
     /* Allocate and free last page */
     ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr1, 0,
-                    VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_END_GUARD, 0);
+                    VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_END_GUARD,
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     /* TODO: allow this to fail as page could be in use */
     ASSERT_EQ(NO_ERROR, ret, "vmm_alloc failed last page\n");
     ret = vmm_free_region(aspace, (vaddr_t)ptr1);
     EXPECT_EQ(NO_ERROR, ret, "vmm_free_region failed\n");
 
     /* Allocate and free page anywhere, while last page is free */
-    ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr2, 0, 0, 0);
+    ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr2, 0, 0,
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(NO_ERROR, ret, "vmm_alloc failed anywhere page\n");
     ret = vmm_free_region(aspace, (vaddr_t)ptr2);
     EXPECT_EQ(NO_ERROR, ret, "vmm_free_region failed\n");
@@ -389,7 +440,8 @@ TEST_P(mmutestaspace, guard_page) {
     vmm_obj_slice_init(&slice);
 
     /* Allocate a page at a random spot with guard pages. */
-    ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr1, 0, 0, 0);
+    ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr1, 0, 0,
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(NO_ERROR, ret);
 
     /*
@@ -398,7 +450,8 @@ TEST_P(mmutestaspace, guard_page) {
      * allocation to ensure that ptr1 - PAGE_SIZE >= aspace->base holds.
      */
     if (aspace->base > (vaddr_t)ptr1 - PAGE_SIZE) {
-        ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr3, 0, 0, 0);
+        ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr3, 0, 0,
+                        ARCH_MMU_FLAG_PERM_NO_EXECUTE);
         ASSERT_EQ(NO_ERROR, ret);
         ASSERT_GE((vaddr_t)ptr3 - PAGE_SIZE, aspace->base);
         vmm_free_region(aspace, (vaddr_t)ptr1);
@@ -420,14 +473,14 @@ TEST_P(mmutestaspace, guard_page) {
     ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr2, 0,
                     VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_START_GUARD |
                             VMM_FLAG_NO_END_GUARD,
-                    0);
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(ERR_NO_MEMORY, ret);
 
     ptr2 = (void*)((vaddr_t)ptr1 + PAGE_SIZE);
     ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr2, 0,
                     VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_START_GUARD |
                             VMM_FLAG_NO_END_GUARD,
-                    0);
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(ERR_NO_MEMORY, ret);
 
     ptr2 = NULL;
@@ -436,7 +489,8 @@ TEST_P(mmutestaspace, guard_page) {
 
     /* Check that we cannot allocate at a random spot without guard page */
     ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr1, 0,
-                    VMM_FLAG_NO_START_GUARD | VMM_FLAG_NO_END_GUARD, 0);
+                    VMM_FLAG_NO_START_GUARD | VMM_FLAG_NO_END_GUARD,
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(ERR_INVALID_ARGS, ret);
 
     /* Find a range to to more specific tests in. */
@@ -446,7 +500,7 @@ TEST_P(mmutestaspace, guard_page) {
     /* Allocate first test page. */
     ptr1 = (void*)base;
     ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr1, 0,
-                    VMM_FLAG_VALLOC_SPECIFIC, 0);
+                    VMM_FLAG_VALLOC_SPECIFIC, ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     if (ret) {
         /*
          * This allocation can fail if another thread allocated the page after
@@ -467,25 +521,28 @@ TEST_P(mmutestaspace, guard_page) {
 
     /* No start guard. Should fail as first region has a guard page. */
     ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr2, 0,
-                    VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_START_GUARD, 0);
+                    VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_START_GUARD,
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(ERR_NO_MEMORY, ret);
 
     /* No end guard. Should fail as both regions have a guard page. */
     ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr2, 0,
-                    VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_END_GUARD, 0);
+                    VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_END_GUARD,
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(ERR_NO_MEMORY, ret);
 
     /* No guard pages. Should fail as first region has a guard page. */
     ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr2, 0,
                     VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_START_GUARD |
                             VMM_FLAG_NO_END_GUARD,
-                    0);
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(ERR_NO_MEMORY, ret);
 
     /* Allocate page after guard page with no end guard */
     ptr2 = (void*)(base + PAGE_SIZE * 2);
     ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr2, 0,
-                    VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_END_GUARD, 0);
+                    VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_END_GUARD,
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     if (ret) {
         ptr2 = NULL;
     }
@@ -496,19 +553,20 @@ TEST_P(mmutestaspace, guard_page) {
 
     /* No flags. Should fail as second region has a guard page. */
     ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr3, 0,
-                    VMM_FLAG_VALLOC_SPECIFIC, 0);
+                    VMM_FLAG_VALLOC_SPECIFIC, ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(ERR_NO_MEMORY, ret);
 
     /* No end guard. Should fail as second region has a guard page. */
     ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr3, 0,
-                    VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_END_GUARD, 0);
+                    VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_END_GUARD,
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(ERR_NO_MEMORY, ret);
 
     /* No guard pages. Should succeed as neither region has a guard page. */
     ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr3, 0,
                     VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_START_GUARD |
                             VMM_FLAG_NO_END_GUARD,
-                    0);
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     if (ret) {
         ptr3 = NULL;
     }
@@ -519,17 +577,19 @@ TEST_P(mmutestaspace, guard_page) {
 
     /* No flags. Should fail as second region has a guard page. */
     ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr4, 0,
-                    VMM_FLAG_VALLOC_SPECIFIC, 0);
+                    VMM_FLAG_VALLOC_SPECIFIC, ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(ERR_NO_MEMORY, ret);
 
     /* No end guard. Should fail as second region has a guard page. */
     ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr4, 0,
-                    VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_END_GUARD, 0);
+                    VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_END_GUARD,
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(ERR_NO_MEMORY, ret);
 
     /* No start guard. Should succeed as neither region has a guard page. */
     ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr4, 0,
-                    VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_START_GUARD, 0);
+                    VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_START_GUARD,
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     if (ret) {
         ptr4 = NULL;
     }
@@ -544,24 +604,26 @@ TEST_P(mmutestaspace, guard_page) {
 
     /* No flags. Should fail as both regions have a guard page. */
     ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr5, 0,
-                    VMM_FLAG_VALLOC_SPECIFIC, 0);
+                    VMM_FLAG_VALLOC_SPECIFIC, ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(ERR_NO_MEMORY, ret);
 
     /* No start guard. Should fail as first region has a guard page. */
     ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr5, 0,
-                    VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_START_GUARD, 0);
+                    VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_START_GUARD,
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(ERR_NO_MEMORY, ret);
 
     /* No end guard. Should fail as both regions have a guard page. */
     ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr5, 0,
-                    VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_END_GUARD, 0);
+                    VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_END_GUARD,
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(ERR_NO_MEMORY, ret);
 
     /* No guard pages. Should fail as first region has a guard page. */
     ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr5, 0,
                     VMM_FLAG_VALLOC_SPECIFIC | VMM_FLAG_NO_START_GUARD |
                             VMM_FLAG_NO_END_GUARD,
-                    0);
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(ERR_NO_MEMORY, ret);
 
     /*
@@ -602,7 +664,8 @@ TEST_P(mmutestaspace, find_slice_no_guard) {
 
     for (int i = num_regions - 1; i >= 0; --i) {
         ptr[i] = (void*)(base + PAGE_SIZE * i);
-        ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr[i], 0, vmm_flags, 0);
+        ret = vmm_alloc(aspace, "mmutest", PAGE_SIZE, &ptr[i], 0, vmm_flags,
+                        ARCH_MMU_FLAG_PERM_NO_EXECUTE);
         if (ret) {
             ptr[i] = NULL;
         }
@@ -696,9 +759,12 @@ TEST(mmutest, store_kernel) {
         expected_user_ro_access = ERR_FAULT;
     }
 
-    EXPECT_EQ(NO_ERROR, mmutest_vmm_store_uint32_kernel(ARCH_MMU_FLAG_CACHED));
+    EXPECT_EQ(NO_ERROR,
+              mmutest_vmm_store_uint32_kernel(ARCH_MMU_FLAG_CACHED |
+                                              ARCH_MMU_FLAG_PERM_NO_EXECUTE));
     EXPECT_EQ(expected_user_rw_access,
               mmutest_vmm_store_uint32_kernel(ARCH_MMU_FLAG_CACHED |
+                                              ARCH_MMU_FLAG_PERM_NO_EXECUTE |
                                               ARCH_MMU_FLAG_PERM_USER));
     EXPECT_EQ(NO_ERROR,
               mmutest_vmm_store_uint32_kernel(ARCH_MMU_FLAG_CACHED |
@@ -716,9 +782,13 @@ TEST(mmutest, store_kernel) {
 }
 
 TEST(mmutest, store_user) {
-    EXPECT_EQ(ERR_GENERIC, mmutest_vmm_store_uint32_user(ARCH_MMU_FLAG_CACHED));
-    EXPECT_EQ(NO_ERROR, mmutest_vmm_store_uint32_user(ARCH_MMU_FLAG_CACHED |
-                                                      ARCH_MMU_FLAG_PERM_USER));
+    EXPECT_EQ(ERR_GENERIC,
+              mmutest_vmm_store_uint32_user(ARCH_MMU_FLAG_CACHED |
+                                            ARCH_MMU_FLAG_PERM_NO_EXECUTE));
+    EXPECT_EQ(NO_ERROR,
+              mmutest_vmm_store_uint32_user(ARCH_MMU_FLAG_CACHED |
+                                            ARCH_MMU_FLAG_PERM_NO_EXECUTE |
+                                            ARCH_MMU_FLAG_PERM_USER));
     EXPECT_EQ(ERR_GENERIC,
               mmutest_vmm_store_uint32_user(ARCH_MMU_FLAG_CACHED |
                                             ARCH_MMU_FLAG_PERM_NO_EXECUTE));
@@ -754,8 +824,44 @@ TEST(mmutest, DISABLED_store_ns) {
 }
 
 TEST(mmutest, run_x) {
+    EXPECT_EQ(NO_ERROR, mmu_test_execute(ARCH_MMU_FLAG_PERM_RO));
+}
+
+#if ARCH_ARM64
+#include <arch/arm64/sregs.h>
+
+TEST(mmutest, run_wx) {
+    vmm_aspace_t* aspace = vmm_get_kernel_aspace();
+    struct obj_ref vmm_obj_ref = OBJ_REF_INITIAL_VALUE(vmm_obj_ref);
+    struct vmm_obj* vmm_obj = NULL;
+    void* ptr = NULL;
+    int ret;
+
+    /* Allocate a single page */
+    ret = pmm_alloc(&vmm_obj, &vmm_obj_ref, 1, PMM_ALLOC_FLAG_CONTIGUOUS, 0);
+    ASSERT_EQ(NO_ERROR, ret, "pmm_alloc failed\n");
+
+    /* Try to map as w+x and check it fails */
+    ret = vmm_alloc_obj(aspace, "mmutest_wx", vmm_obj, 0, PAGE_SIZE, &ptr, 0, 0,
+                        0);
+    EXPECT_EQ(ERR_INVALID_ARGS, ret);
+
+    /*
+     * ARM64 should have WXN enabled.
+     * This means that any writable page is NX irrespective of the PTE entry.
+     */
+    EXPECT_EQ(SCTLR_EL1_WXN, ARM64_READ_SYSREG(SCTLR_EL1) & SCTLR_EL1_WXN);
+
+test_abort:
+    if (vmm_obj) {
+        vmm_obj_del_ref(vmm_obj, &vmm_obj_ref);
+    }
+}
+#else
+TEST(mmutest, run_wx) {
     EXPECT_EQ(NO_ERROR, mmu_test_execute(0));
 }
+#endif
 
 TEST(mmutest, run_nx) {
     EXPECT_EQ(ERR_FAULT, mmu_test_execute(ARCH_MMU_FLAG_PERM_NO_EXECUTE));
@@ -778,7 +884,8 @@ TEST(mmutest, ns_conflict) {
      * and the S page below.
      */
     ret = vmm_alloc(aspace, "ns_conflict_ns", PAGE_SIZE, &ptr_ns,
-                    PAGE_SIZE_SHIFT + 2, 0, ARCH_MMU_FLAG_NS);
+                    PAGE_SIZE_SHIFT + 2, 0,
+                    ARCH_MMU_FLAG_NS | ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     if (ret == ERR_NOT_SUPPORTED) {
         GTEST_SKIP();
     }
@@ -798,7 +905,7 @@ TEST(mmutest, ns_conflict) {
      */
     ptr_s = (uint8_t*)ptr_ns + 2 * PAGE_SIZE;
     ret = vmm_alloc(aspace, "ns_conflict_s", PAGE_SIZE, &ptr_s, PAGE_SIZE_SHIFT,
-                    VMM_FLAG_VALLOC_SPECIFIC, 0);
+                    VMM_FLAG_VALLOC_SPECIFIC, ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     if (ret) {
         ptr_s = NULL;
     } else {
@@ -834,10 +941,12 @@ TEST_F_SETUP(mmutest_slice) {
     _state->spot_b_1_page = 0;
     vmm_obj_slice_init(&_state->slice);
     ASSERT_EQ(vmm_alloc(_state->aspace, "mmutest_slice", 2 * PAGE_SIZE,
-                        (void**)&_state->spot_a_2_page, 0, 0, 0),
+                        (void**)&_state->spot_a_2_page, 0, 0,
+                        ARCH_MMU_FLAG_PERM_NO_EXECUTE),
               NO_ERROR);
     ASSERT_EQ(vmm_alloc(_state->aspace, "mmutest_slice", PAGE_SIZE,
-                        (void**)&_state->spot_b_1_page, 0, 0, 0),
+                        (void**)&_state->spot_b_1_page, 0, 0,
+                        ARCH_MMU_FLAG_PERM_NO_EXECUTE),
               NO_ERROR);
 test_abort:;
 }
@@ -933,10 +1042,11 @@ TEST_F(mmutest_pmm, reserve) {
     status_t ret;
     struct vmm_aspace* temp_aspace = NULL;
     ret = vmm_alloc(_state->aspace, "test_reserve", PAGE_SIZE * 5002, &ptr, 0,
-                    VMM_FLAG_NO_PHYSICAL, 0);
+                    VMM_FLAG_NO_PHYSICAL, ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(NO_ERROR, ret);
     ret = vmm_alloc(_state->aspace, "test_from_reserved", PAGE_SIZE * 2, &ptr,
-                    0, VMM_FLAG_QUOTA | VMM_FLAG_VALLOC_SPECIFIC, 0);
+                    0, VMM_FLAG_QUOTA | VMM_FLAG_VALLOC_SPECIFIC,
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(NO_ERROR, ret);
 
     while (!vmm_create_aspace_with_quota(&temp_aspace, "temp_aspace",
@@ -945,13 +1055,14 @@ TEST_F(mmutest_pmm, reserve) {
     ptr += PAGE_SIZE * 2;
 
     ret = vmm_alloc(_state->aspace, "test_failure", PAGE_SIZE * 5000,
-                    &ptr_unused_1, 0, 0, 0);
+                    &ptr_unused_1, 0, 0, ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(ERR_NO_MEMORY, ret);
     ret = vmm_alloc(_state->aspace, "test_success", PAGE_SIZE * 2,
-                    &ptr_unused_2, 0, 0, 0);
+                    &ptr_unused_2, 0, 0, ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(NO_ERROR, ret);
     ret = vmm_alloc(temp_aspace, "test_from_reserved_success", PAGE_SIZE * 5000,
-                    &ptr, 0, VMM_FLAG_QUOTA | VMM_FLAG_VALLOC_SPECIFIC, 0);
+                    &ptr, 0, VMM_FLAG_QUOTA | VMM_FLAG_VALLOC_SPECIFIC,
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(NO_ERROR, ret);
 test_abort:
     if (temp_aspace)
@@ -962,11 +1073,12 @@ TEST_F(mmutest_pmm, reserve_contiguous) {
     void* ptr = NULL;
     status_t ret;
     ret = vmm_alloc(_state->aspace, "test_reserve", PAGE_SIZE * 2, &ptr, 0,
-                    VMM_FLAG_NO_PHYSICAL, 0);
+                    VMM_FLAG_NO_PHYSICAL, ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(NO_ERROR, ret);
     ret = vmm_alloc_contiguous(_state->aspace, "test_from_reserved_continuous",
                                PAGE_SIZE * 2, &ptr, 0,
-                               VMM_FLAG_QUOTA | VMM_FLAG_VALLOC_SPECIFIC, 0);
+                               VMM_FLAG_QUOTA | VMM_FLAG_VALLOC_SPECIFIC,
+                               ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(NO_ERROR, ret);
 test_abort:;
 }
@@ -975,11 +1087,12 @@ TEST_F(mmutest_pmm, reserve_too_small) {
     void* ptr = NULL;
     status_t ret;
     ret = vmm_alloc(_state->aspace, "test_reserve", PAGE_SIZE * 2, &ptr, 0,
-                    VMM_FLAG_NO_PHYSICAL, 0);
+                    VMM_FLAG_NO_PHYSICAL, ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(NO_ERROR, ret);
     ret = vmm_alloc(_state->aspace, "test_from_reserved_too_small",
                     PAGE_SIZE * 3, &ptr, 0,
-                    VMM_FLAG_QUOTA | VMM_FLAG_VALLOC_SPECIFIC, 0);
+                    VMM_FLAG_QUOTA | VMM_FLAG_VALLOC_SPECIFIC,
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(ERR_NO_MEMORY, ret);
 test_abort:;
 }
@@ -988,12 +1101,13 @@ TEST_F(mmutest_pmm, reserve_outside_region) {
     void* ptr = NULL;
     status_t ret;
     ret = vmm_alloc(_state->aspace, "test_reserve", PAGE_SIZE * 2, &ptr, 0,
-                    VMM_FLAG_NO_PHYSICAL, 0);
+                    VMM_FLAG_NO_PHYSICAL, ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(NO_ERROR, ret);
     ptr += PAGE_SIZE;
     ret = vmm_alloc(_state->aspace, "test_from_reserved_outside_region",
                     PAGE_SIZE * 2, &ptr, 0,
-                    VMM_FLAG_QUOTA | VMM_FLAG_VALLOC_SPECIFIC, 0);
+                    VMM_FLAG_QUOTA | VMM_FLAG_VALLOC_SPECIFIC,
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(ERR_INVALID_ARGS, ret);
 test_abort:;
 }
@@ -1022,7 +1136,7 @@ test_abort:;
 TEST_F(mmutest_res_group, reserve_group_too_big) {
     void* ptr;
     status_t ret = vmm_alloc(_state->aspace, "test_alloc", PAGE_SIZE + 1, &ptr,
-                             0, VMM_FLAG_QUOTA, 0);
+                             0, VMM_FLAG_QUOTA, ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(ERR_NO_MEMORY, ret);
 test_abort:;
 }
@@ -1033,8 +1147,9 @@ TEST_F(mmutest_res_group, reserve_group_release_ref) {
     void* ptr;
     struct vmm_obj_slice slice;
     vmm_obj_slice_init(&slice);
-    status_t alloc_ret = vmm_alloc(_state->aspace, "test_alloc", PAGE_SIZE,
-                                   &ptr, 0, VMM_FLAG_QUOTA, 0);
+    status_t alloc_ret =
+            vmm_alloc(_state->aspace, "test_alloc", PAGE_SIZE, &ptr, 0,
+                      VMM_FLAG_QUOTA, ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(NO_ERROR, alloc_ret);
     slice_init = vmm_get_obj(_state->aspace, (vaddr_t)ptr, PAGE_SIZE, &slice);
     ASSERT_EQ(NO_ERROR, slice_init);
@@ -1051,9 +1166,11 @@ TEST_F(mmutest_res_group, no_physical_inner_obj) {
     struct vmm_obj_slice slice;
     vmm_obj_slice_init(&slice);
     status_t ret = vmm_alloc(_state->aspace, "test_alloc", PAGE_SIZE * 2, &ptr,
-                             0, VMM_FLAG_QUOTA | VMM_FLAG_NO_PHYSICAL, 0);
+                             0, VMM_FLAG_QUOTA | VMM_FLAG_NO_PHYSICAL,
+                             ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ret = vmm_alloc(_state->aspace, "test_alloc", PAGE_SIZE, &ptr, 0,
-                    VMM_FLAG_QUOTA | VMM_FLAG_VALLOC_SPECIFIC, 0);
+                    VMM_FLAG_QUOTA | VMM_FLAG_VALLOC_SPECIFIC,
+                    ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     /* vmm_get_obj should look inside NO_PHYSICAL regions and return nested
      * vmm_objs from inside. */
     ret = vmm_get_obj(_state->aspace, (vaddr_t)ptr, PAGE_SIZE, &slice);
@@ -1069,13 +1186,14 @@ TEST_F(mmutest_res_group, reserve_group_no_physical) {
     void* ptr;
     status_t ret =
             vmm_alloc(_state->aspace, "test_reserved_alloc", PAGE_SIZE * 10,
-                      &ptr, 0, VMM_FLAG_QUOTA | VMM_FLAG_NO_PHYSICAL, 0);
+                      &ptr, 0, VMM_FLAG_QUOTA | VMM_FLAG_NO_PHYSICAL,
+                      ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(NO_ERROR, ret);
     ret = vmm_alloc(_state->aspace, "test_alloc", PAGE_SIZE, &ptr, 0,
-                    VMM_FLAG_QUOTA, 0);
+                    VMM_FLAG_QUOTA, ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(NO_ERROR, ret);
     ret = vmm_alloc(_state->aspace, "test_alloc", PAGE_SIZE, &ptr, 0,
-                    VMM_FLAG_QUOTA, 0);
+                    VMM_FLAG_QUOTA, ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(ERR_NO_MEMORY, ret);
 test_abort:;
 }
@@ -1084,14 +1202,15 @@ TEST_F(mmutest_res_group, reserve_group_disable_quota) {
     /* Allocations without VMM_FLAG_QUOTA set don't count towards memory usage.
      */
     void* ptr;
-    status_t ret = vmm_alloc(_state->aspace, "test_reserved_alloc",
-                             PAGE_SIZE * 10, &ptr, 0, 0, 0);
+    status_t ret =
+            vmm_alloc(_state->aspace, "test_reserved_alloc", PAGE_SIZE * 10,
+                      &ptr, 0, 0, ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(NO_ERROR, ret);
     ret = vmm_alloc(_state->aspace, "test_alloc", PAGE_SIZE, &ptr, 0,
-                    VMM_FLAG_QUOTA, 0);
+                    VMM_FLAG_QUOTA, ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(NO_ERROR, ret);
     ret = vmm_alloc(_state->aspace, "test_alloc", PAGE_SIZE, &ptr, 0,
-                    VMM_FLAG_QUOTA, 0);
+                    VMM_FLAG_QUOTA, ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(ERR_NO_MEMORY, ret);
 test_abort:;
 }
