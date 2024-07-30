@@ -109,10 +109,13 @@ $(foreach lib,$(ALLHOSTMODULES),\
 # account for differing licenses across projects.
 TRUSTY_SDK_MODULES := \
 	external/boringssl \
+	external/open-dice \
 	trusty/kernel/lib/libc-ext \
 	trusty/kernel/lib/ubsan \
 	trusty/user/base/interface/hwaes \
+	trusty/user/base/interface/hwbcc \
 	trusty/user/base/interface/hwkey \
+	trusty/user/base/interface/keybox \
 	trusty/user/base/interface/keymaster \
 	trusty/user/base/interface/spi \
 	trusty/user/base/interface/storage \
@@ -120,9 +123,11 @@ TRUSTY_SDK_MODULES := \
 	trusty/user/base/lib/dlmalloc \
 	trusty/user/base/lib/googletest \
 	trusty/user/base/lib/hwaes \
+	trusty/user/base/lib/hwbcc/client \
 	trusty/user/base/lib/hwbcc/rust \
 	trusty/user/base/lib/hwkey \
 	trusty/user/base/lib/hwkey/rust \
+	trusty/user/base/lib/keybox/client \
 	trusty/user/base/lib/keymaster \
 	trusty/user/base/lib/libc-trusty \
 	trusty/user/base/lib/libcxxabi-trusty \
