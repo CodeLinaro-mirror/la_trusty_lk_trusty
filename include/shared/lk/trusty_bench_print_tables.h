@@ -212,7 +212,7 @@ static inline void trusty_bench_compute_widths(struct list_node* metric_list,
         /* Get the size of the max value */
         trusty_bench_sprint_col_stat(
                 buf, sizeof(buf), entry->metric.aggregates[BENCH_AGGREGATE_MAX],
-                entry->name);
+                entry->name, entry->formatted_value_cb);
         trusty_bench_max_column_width =
                 MAX(strnlen(buf, sizeof(buf)), trusty_bench_max_column_width);
         trusty_bench_max_metric_digit_width = MAX(
@@ -221,11 +221,12 @@ static inline void trusty_bench_compute_widths(struct list_node* metric_list,
         /* Get the size of the min value, because aggregates are signed */
         trusty_bench_sprint_col_stat(
                 buf, sizeof(buf), entry->metric.aggregates[BENCH_AGGREGATE_MIN],
-                entry->name);
+                entry->name, entry->formatted_value_cb);
         trusty_bench_max_column_width =
                 MAX(strnlen(buf, sizeof(buf)), trusty_bench_max_column_width);
         trusty_bench_max_metric_digit_width = MAX(
                 trusty_bench_max_metric_digit_width, strnlen(buf, sizeof(buf)));
+        column_width = MAX(column_width, trusty_bench_max_metric_digit_width);
 
         /* Check Column is not too big */
         if (trusty_bench_max_column_width > BENCH_MAX_COL_SIZE) {
