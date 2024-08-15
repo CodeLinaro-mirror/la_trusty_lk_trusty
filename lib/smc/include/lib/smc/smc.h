@@ -44,3 +44,12 @@ struct smc_ret8 smc8(ulong r0,
                      ulong r5,
                      ulong r6,
                      ulong r7);
+
+struct smc_ret8 hvc8(ulong r0,
+                     ulong r1,
+                     ulong r2,
+                     ulong r3,
+                     ulong r4,
+                     ulong r5,
+                     ulong r6,
+                     ulong r7);
