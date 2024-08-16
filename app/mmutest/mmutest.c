@@ -1052,6 +1052,8 @@ TEST_F(mmutest_pmm, reserve) {
     while (!vmm_create_aspace_with_quota(&temp_aspace, "temp_aspace",
                                          PAGE_SIZE * 5000, 0)) {
     }
+    ASSERT_NE(NULL, temp_aspace);
+
     ptr += PAGE_SIZE * 2;
 
     ret = vmm_alloc(_state->aspace, "test_failure", PAGE_SIZE * 5000,
