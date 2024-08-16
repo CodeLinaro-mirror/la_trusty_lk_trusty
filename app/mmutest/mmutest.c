@@ -1013,6 +1013,8 @@ TEST_F(mmutest_slice, overflow) {
 
 /* Test suite for PMM */
 
+#define RESERVE_PAGES 500
+
 typedef struct {
     vmm_aspace_t* aspace;
 } mmutest_pmm_t;
@@ -1032,38 +1034,77 @@ TEST_F_TEARDOWN(mmutest_pmm) {
 test_abort:;
 }
 
+static uint probe_max_aspace_quota_pages(void) {
+    struct vmm_aspace* probe_aspace = NULL;
+    uint alloc_pages = 4096;
+    uint alloc_step = 4096;
+    status_t ret;
+
+    do {
+        ret = vmm_create_aspace_with_quota(&probe_aspace, "probe_aspace",
+                                           PAGE_SIZE * alloc_pages, 0);
+
+        if (probe_aspace) {
+            vmm_free_aspace(probe_aspace);
+            probe_aspace = NULL;
+        }
+
+        if (ret == NO_ERROR) {
+            alloc_pages += alloc_step;
+        } else if (alloc_step) {
+            alloc_pages -= alloc_step;
+            alloc_step = alloc_step / 2;
+        } else {
+            alloc_pages--;
+        }
+
+    } while (alloc_step > 0 || ret != NO_ERROR);
+
+    return alloc_pages;
+}
+
 /*
  * Reserve physical pages and allocate from reserved memory.
  */
 TEST_F(mmutest_pmm, reserve) {
     void* ptr = NULL;
-    void* ptr_unused_1 = NULL;
-    void* ptr_unused_2 = NULL;
+    void* ptr_unused = NULL;
     status_t ret;
     struct vmm_aspace* temp_aspace = NULL;
-    ret = vmm_alloc(_state->aspace, "test_reserve", PAGE_SIZE * 5002, &ptr, 0,
+    uint max_pages;
+
+    /* Allocate virtual space without quota or pmm, which should pass */
+    ret = vmm_alloc(_state->aspace, "test_reserve",
+                    PAGE_SIZE * (RESERVE_PAGES + 2), &ptr, 0,
                     VMM_FLAG_NO_PHYSICAL, ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(NO_ERROR, ret);
+
+    /* Allocate all quota pages at previous virtual address */
     ret = vmm_alloc(_state->aspace, "test_from_reserved", PAGE_SIZE * 2, &ptr,
                     0, VMM_FLAG_QUOTA | VMM_FLAG_VALLOC_SPECIFIC,
                     ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(NO_ERROR, ret);
 
-    while (!vmm_create_aspace_with_quota(&temp_aspace, "temp_aspace",
-                                         PAGE_SIZE * 5000, 0)) {
-    }
-    ASSERT_NE(NULL, temp_aspace);
+    /* Check the maximum quota that can be allocated to an aspace */
+    max_pages = probe_max_aspace_quota_pages();
+    ASSERT_GT(max_pages, RESERVE_PAGES);
 
-    ptr += PAGE_SIZE * 2;
-
-    ret = vmm_alloc(_state->aspace, "test_failure", PAGE_SIZE * 5000,
-                    &ptr_unused_1, 0, 0, ARCH_MMU_FLAG_PERM_NO_EXECUTE);
-    ASSERT_EQ(ERR_NO_MEMORY, ret);
-    ret = vmm_alloc(_state->aspace, "test_success", PAGE_SIZE * 2,
-                    &ptr_unused_2, 0, 0, ARCH_MMU_FLAG_PERM_NO_EXECUTE);
+    /* Reserve most pages for temp_aspace, leaving RESERVE_PAGES / 2 free */
+    ret = vmm_create_aspace_with_quota(
+            &temp_aspace, "temp_aspace",
+            PAGE_SIZE * (max_pages - RESERVE_PAGES / 2), 0);
     ASSERT_EQ(NO_ERROR, ret);
-    ret = vmm_alloc(temp_aspace, "test_from_reserved_success", PAGE_SIZE * 5000,
-                    &ptr, 0, VMM_FLAG_QUOTA | VMM_FLAG_VALLOC_SPECIFIC,
+
+    /* Almost all pages are reserved for temp_aspace quota; this should fail */
+    ret = vmm_alloc(_state->aspace, "test_failure", PAGE_SIZE * RESERVE_PAGES,
+                    &ptr_unused, 0, 0, ARCH_MMU_FLAG_PERM_NO_EXECUTE);
+    ASSERT_EQ(ERR_NO_MEMORY, ret);
+
+    /* Allocate from temp_aspace quota reservation */
+    ptr += PAGE_SIZE * 2;
+    ret = vmm_alloc(temp_aspace, "test_from_reserved_success",
+                    PAGE_SIZE * RESERVE_PAGES, &ptr, 0,
+                    VMM_FLAG_QUOTA | VMM_FLAG_VALLOC_SPECIFIC,
                     ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(NO_ERROR, ret);
 test_abort:
