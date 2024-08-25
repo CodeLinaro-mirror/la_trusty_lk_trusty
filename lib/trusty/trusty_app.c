@@ -1665,15 +1665,18 @@ status_t trusty_app_setup_mmio(struct trusty_app* trusty_app,
 
     list_for_every_entry(&trusty_app->props.mmio_entry_list, mmio_entry,
                          struct manifest_mmio_entry, node) {
+        char name[32];
+
         if (mmio_entry->id != mmio_id) {
             continue;
         }
 
         map_size = round_up(map_size, PAGE_SIZE);
+        snprintf(name, sizeof(name), "mmio-%" PRIu32, mmio_id);
 
         ret = vmm_alloc_obj(
-                trusty_app->aspace, "mmio", &mmio_entry->phys_mem_obj.vmm_obj,
-                0, map_size, &va, 0, 0,
+                trusty_app->aspace, name, &mmio_entry->phys_mem_obj.vmm_obj, 0,
+                map_size, &va, 0, 0,
                 ARCH_MMU_FLAG_PERM_USER | ARCH_MMU_FLAG_PERM_NO_EXECUTE);
         if (ret == NO_ERROR) {
             *uaddr_p = (user_addr_t)(uintptr_t)va;
