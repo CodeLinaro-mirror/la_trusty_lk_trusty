@@ -93,16 +93,21 @@ static const struct sys_fd_ops* get_sys_fd_handler(uint32_t fd) {
     return sys_fds[fd];
 }
 
-static bool valid_address(vaddr_t addr, u_int size) {
-    size = round_up(size + (addr & (PAGE_SIZE - 1)), PAGE_SIZE);
+static bool valid_address(vaddr_t addr, const u_int size) {
+    u_int rsize = round_up(size + (addr & (PAGE_SIZE - 1)), PAGE_SIZE);
     addr = round_down(addr, PAGE_SIZE);
 
-    while (size) {
+    /* Ensure size did not overflow */
+    if (rsize < size) {
+        return false;
+    }
+
+    while (rsize) {
         if (!is_user_address(addr) || !vaddr_to_paddr((void*)addr)) {
             return false;
         }
         addr += PAGE_SIZE;
-        size -= PAGE_SIZE;
+        rsize -= PAGE_SIZE;
     }
 
     return true;
