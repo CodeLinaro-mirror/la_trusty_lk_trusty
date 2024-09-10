@@ -51,6 +51,8 @@
 
 #define LOCAL_TRACE 0
 
+#define NS2MS_CEIL(ns) DIV_ROUND_UP(ns, 1000000ULL)
+
 #define DEFAULT_MGMT_FLAGS APP_MANIFEST_MGMT_FLAGS_NONE
 
 #define TRUSTY_APP_RESTART_TIMEOUT_SUCCESS (10ULL * 1000ULL * 1000ULL)
@@ -510,8 +512,6 @@ static int trusty_thread_startup(void* arg) {
     user_addr_t stack_ptr = trusty_thread->stack_start;
     user_addr_t elf_tables = trusty_thread_write_elf_tables(
             trusty_thread, &stack_ptr, trusty_thread->app->load_bias);
-
-    thread_sleep_until_ns(trusty_thread->app->min_start_time);
 
     user_addr_t shadow_stack_base = 0;
 #if USER_SCS_SUPPORTED
@@ -1665,15 +1665,18 @@ status_t trusty_app_setup_mmio(struct trusty_app* trusty_app,
 
     list_for_every_entry(&trusty_app->props.mmio_entry_list, mmio_entry,
                          struct manifest_mmio_entry, node) {
+        char name[32];
+
         if (mmio_entry->id != mmio_id) {
             continue;
         }
 
         map_size = round_up(map_size, PAGE_SIZE);
+        snprintf(name, sizeof(name), "mmio-%" PRIu32, mmio_id);
 
         ret = vmm_alloc_obj(
-                trusty_app->aspace, "mmio", &mmio_entry->phys_mem_obj.vmm_obj,
-                0, map_size, &va, 0, 0,
+                trusty_app->aspace, name, &mmio_entry->phys_mem_obj.vmm_obj, 0,
+                map_size, &va, 0, 0,
                 ARCH_MMU_FLAG_PERM_USER | ARCH_MMU_FLAG_PERM_NO_EXECUTE);
         if (ret == NO_ERROR) {
             *uaddr_p = (user_addr_t)(uintptr_t)va;
@@ -1967,12 +1970,30 @@ static status_t app_mgr_handle_terminating(struct trusty_app* app) {
 static int app_mgr(void* arg) {
     status_t ret;
     struct trusty_app* app;
+    lk_time_ns_t min_start_time = UINT64_MAX;
+    lk_time_ns_t now = 0;
 
     while (true) {
-        LTRACEF("app manager waiting for events\n");
-        event_wait(&app_mgr_event);
+        lk_time_t timeout_ms = 0;
+
+        if (min_start_time == UINT64_MAX) {
+            timeout_ms = INFINITE_TIME;
+        } else {
+            now = current_time_ns();
+            if (min_start_time > now) {
+                timeout_ms = NS2MS_CEIL(min_start_time - now);
+            }
+        }
+
+        LTRACEF("app manager waiting for events with timeout_ms=%d\n",
+                (int32_t)timeout_ms);
+
+        event_wait_timeout(&app_mgr_event, timeout_ms);
 
         mutex_acquire(&apps_lock);
+
+        now = current_time_ns();
+        min_start_time = UINT64_MAX;
 
         list_for_every_entry(&trusty_app_list, app, struct trusty_app, node) {
             switch (app->state) {
@@ -1986,15 +2007,19 @@ static int app_mgr(void* arg) {
             case APP_NOT_RUNNING:
                 break;
             case APP_STARTING:
-                ret = app_mgr_handle_starting(app);
-                if (ret != NO_ERROR) {
-                    if (!(app->props.mgmt_flags &
-                          APP_MANIFEST_MGMT_FLAGS_NON_CRITICAL_APP)) {
-                        panic("failed(%d) to start app %u, %s\n", ret,
-                              app->app_id, app->props.app_name);
+                if (now >= app->min_start_time) {
+                    ret = app_mgr_handle_starting(app);
+                    if (ret != NO_ERROR) {
+                        if (!(app->props.mgmt_flags &
+                              APP_MANIFEST_MGMT_FLAGS_NON_CRITICAL_APP)) {
+                            panic("failed(%d) to start app %u, %s\n", ret,
+                                  app->app_id, app->props.app_name);
+                        }
+                        TRACEF("failed(%d) to start app %u, %s\n", ret,
+                               app->app_id, app->props.app_name);
                     }
-                    TRACEF("failed(%d) to start app %u, %s\n", ret, app->app_id,
-                           app->props.app_name);
+                } else if (app->min_start_time < min_start_time) {
+                    min_start_time = app->min_start_time;
                 }
                 break;
             case APP_RUNNING:
