@@ -86,7 +86,14 @@ impl AcpiHandler for LkAcpiHandler {
     }
 }
 
-extern "C" fn platform_acpi_init_func(_level: c_uint) {
+/// Search the ACPI tables for the physical address which is the base of the MMIO
+/// region and pass it to `pci_init_mmio` to initialize the virtio-vsock bridge.
+///
+/// # Safety
+///
+/// A caller must ensure that this function is called exactly once during kernel
+/// initialization on a system which has a BIOS (as opposed to UEFI systems).
+unsafe extern "C" fn platform_acpi_init_func(_level: c_uint) {
     // SAFETY: search_for_rsdp_bios searches for a RSDP on BIOS systems.
     // It is not safe to call on a UEFI system. crosvm currently emulates
     // a BIOS system.
@@ -109,10 +116,10 @@ extern "C" fn platform_acpi_init_func(_level: c_uint) {
 
     let entry_size = (1 + entry.bus_number_end as usize - entry.bus_number_start as usize) << 20;
 
-    log::error!(
-        "TODO: call init function for pci bus at {:#x}, size {entry_size:#x}",
-        entry.base_address as usize
-    );
+    // SAFETY: the first argument must be a valid physical address pointing to the base of the MMIO region.
+    // The second argument must be the size of the MMIO region and be valid under the PCI express version
+    // implemented by the system. `pci_init_mmio` must not have been called previously.
+    unsafe { vsock::pci_init_mmio(entry.base_address as usize, entry_size, 1usize << 15) };
 }
 
 LK_INIT_HOOK!(platform_acpi_init, platform_acpi_init_func, lk_init_level::LK_INIT_LEVEL_THREADING);
