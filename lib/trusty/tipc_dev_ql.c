@@ -483,9 +483,16 @@ static long dev_has_event(struct ql_tipc_dev* dev,
                           void* ns_data,
                           size_t ns_sz,
                           uint32_t target) {
+    const int opcode = QL_TIPC_DEV_FC_HAS_EVENT;
+
+    if (ns_sz < (sizeof(struct tipc_cmd_hdr) + sizeof(bool)) ||
+        ns_sz > dev->ns_sz) {
+        return set_status(dev, opcode, ERR_INVALID_ARGS, 0);
+    }
+
     bool* ready = (bool*)((uint8_t*)dev->ns_va + sizeof(struct tipc_cmd_hdr));
     *ready = handle_set_ready(dev->handle_set);
-    return set_status(dev, QL_TIPC_DEV_FC_HAS_EVENT, 0, sizeof(*ready));
+    return set_status(dev, opcode, 0, sizeof(*ready));
 }
 
 static long dev_get_event(struct ql_tipc_dev* dev,
@@ -499,11 +506,11 @@ static long dev_get_event(struct ql_tipc_dev* dev,
     struct tipc_wait_req req;
     uint32_t chan_event = 0;
     struct tipc_ept* ept = NULL;
-    int opcode = QL_TIPC_DEV_GET_EVENT;
+    const int opcode = QL_TIPC_DEV_GET_EVENT;
     struct tipc_event* evt = (struct tipc_event*)((uint8_t*)dev->ns_va +
                                                   sizeof(struct tipc_cmd_hdr));
 
-    if (ns_sz < sizeof(req))
+    if (ns_sz < sizeof(req) || ns_sz > dev->ns_sz)
         return set_status(dev, opcode, ERR_INVALID_ARGS, 0);
 
     if (target) {
@@ -640,9 +647,9 @@ long ql_tipc_handle_cmd(ext_mem_client_id_t client_id,
         goto err_not_found;
     }
 
-    /* check for minimum size */
-    if (cmd_sz < sizeof(cmd_hdr)) {
-        TRACEF("message is too short (%zu)\n", (size_t)cmd_sz);
+    /* check for valid size */
+    if (cmd_sz < sizeof(cmd_hdr) || cmd_sz > dev->ns_sz) {
+        TRACEF("message size invalid (%zu)\n", (size_t)cmd_sz);
         goto err_invalid;
     }
 
