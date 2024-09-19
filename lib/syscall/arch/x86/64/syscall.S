@@ -30,23 +30,6 @@ FUNCTION (x86_syscall)
     swapgs
 
     sti
-    pushq %rbx /* Ring 3 return address */
-    pushq %rbp /* Ring 3 RSP */
-
-    pushq %r15
-    pushq %r14
-    pushq %r13
-    pushq %r12
-    pushq %r11
-    pushq %r10
-    pushq %r9
-    pushq %r8
-    pushq %rcx
-    pushq %rdx
-    pushq %rbx
-    pushq %rbp
-    pushq %rsi
-    pushq %rdi
 
     /* Check if syscall index (%rax) is in range */
     cmp $nr_syscalls, %rax
@@ -63,23 +46,23 @@ FUNCTION (x86_syscall)
 .Lsyscall_addr_ready:
     call *%rax
 
-    popq %rdi
-    popq %rsi
-    popq %rbp
-    popq %rbx
-    popq %rdx
-    popq %rcx
-    popq %r8
-    popq %r9
-    popq %r10
-    popq %r11
-    popq %r12
-    popq %r13
-    popq %r14
-    popq %r15
+    /*
+     * Clear non-callee saved registers to avoid leaking kernel data to
+     * user-space.
+     * Skip floating/vector registers since the kernel is not allowed to use
+     * them.
+     * Skip 3rd and 4th arguments (%rdx and %rcx) since they get overwritten
+     * with user-space pointers below.
+     */
+    xor %edi, %edi /* clear 1st argument/temporary register */
+    xor %esi, %esi /* clear 2nd argument/temporary register */
+    xor %r8d, %r8d /* clear 5th argument/temporary register */
+    xor %r9d, %r9d /* clear 6th argument/temporary register */
+    xor %r10d, %r10d /* clear temporary register */
+    xor %r11d, %r11d /* clear temporary register */
 
-    popq %rcx /* pop RSP */
-    popq %rdx /* pop RIP */
+    movq %rbp, %rcx /* move RIP from sysenter to sysexit register */
+    movq %rbx, %rdx /* move RSP from sysenter to sysexit register */
 
     /*
      * switch to user gs
