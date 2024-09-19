@@ -48,20 +48,20 @@ FUNCTION (x86_syscall)
     pushq %rsi
     pushq %rdi
 
-    movq %rdx,%r9
-    /*
-     * Arranging params to pass to sysenter handling
-     * syscall table is long. Multiplication to find offset.
-     * Multiplier different for 32 and 64
-     */
-    movq $SYSCALL_ENTRY_SIZE, %r15
-    /* Result is stored in RAX. Before multiplication RAX contains syscall No. */
+    /* Check if syscall index (%rax) is in range */
+    cmp $nr_syscalls, %rax
+    jae .Lundefined_syscall
 
-    mul %r15
-    movq $syscall_table, %r14
-    add %r14, %rax
-    movq %r9,%rdx
-    call *(%rax)
+    /* Load entry from syscall table */
+    movq syscall_table(,%rax,SYSCALL_ENTRY_SIZE), %rax
+
+    /* Check if syscall entry is NULL */
+    test %rax, %rax
+    jz .Lundefined_syscall
+
+    /* Call syscall handler now in %rax */
+.Lsyscall_addr_ready:
+    call *%rax
 
     popq %rdi
     popq %rsi
@@ -92,3 +92,12 @@ FUNCTION (x86_syscall)
     sti
 
     sysexitq
+
+    /*
+     * Use sys_undefined as the syscall handler if the index in %rax is out of
+     * range of the syscall table or if %rax is in range, but the entry in the
+     * syscall table is NULL.
+     */
+.Lundefined_syscall:
+    movq $sys_undefined, %rax
+    jmp .Lsyscall_addr_ready
