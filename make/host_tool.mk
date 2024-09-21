@@ -58,7 +58,8 @@ HOST_LDFLAGS += -lpthread
 endif
 
 # We should use the prebuilt linker rather than the host linker
-HOST_LDFLAGS += -B$(CLANG_BINDIR) -fuse-ld=lld
+HOST_LDFLAGS += -B$(CLANG_BINDIR) -B$(CLANG_HOST_SEARCHDIR) \
+	$(foreach dir,$(CLANG_HOST_LDDIRS),-L$(dir)) --sysroot=$(CLANG_HOST_SYSROOT) -fuse-ld=lld
 
 # When using clang, we need to always use the prebuilt libc++ library
 # because we can't be sure what version of libstdc++ the host system
