@@ -30,56 +30,39 @@ FUNCTION (x86_syscall)
     swapgs
 
     sti
-    pushq %rbx /* Ring 3 return address */
-    pushq %rbp /* Ring 3 RSP */
 
-    pushq %r15
-    pushq %r14
-    pushq %r13
-    pushq %r12
-    pushq %r11
-    pushq %r10
-    pushq %r9
-    pushq %r8
-    pushq %rcx
-    pushq %rdx
-    pushq %rbx
-    pushq %rbp
-    pushq %rsi
-    pushq %rdi
+    /* Check if syscall index (%rax) is in range */
+    cmp $nr_syscalls, %rax
+    jae .Lundefined_syscall
 
-    movq %rdx,%r9
+    /* Load entry from syscall table */
+    movq syscall_table(,%rax,SYSCALL_ENTRY_SIZE), %rax
+
+    /* Check if syscall entry is NULL */
+    test %rax, %rax
+    jz .Lundefined_syscall
+
+    /* Call syscall handler now in %rax */
+.Lsyscall_addr_ready:
+    call *%rax
+
     /*
-     * Arranging params to pass to sysenter handling
-     * syscall table is long. Multiplication to find offset.
-     * Multiplier different for 32 and 64
+     * Clear non-callee saved registers to avoid leaking kernel data to
+     * user-space.
+     * Skip floating/vector registers since the kernel is not allowed to use
+     * them.
+     * Skip 3rd and 4th arguments (%rdx and %rcx) since they get overwritten
+     * with user-space pointers below.
      */
-    movq $SYSCALL_ENTRY_SIZE, %r15
-    /* Result is stored in RAX. Before multiplication RAX contains syscall No. */
+    xor %edi, %edi /* clear 1st argument/temporary register */
+    xor %esi, %esi /* clear 2nd argument/temporary register */
+    xor %r8d, %r8d /* clear 5th argument/temporary register */
+    xor %r9d, %r9d /* clear 6th argument/temporary register */
+    xor %r10d, %r10d /* clear temporary register */
+    xor %r11d, %r11d /* clear temporary register */
 
-    mul %r15
-    movq $syscall_table, %r14
-    add %r14, %rax
-    movq %r9,%rdx
-    call *(%rax)
-
-    popq %rdi
-    popq %rsi
-    popq %rbp
-    popq %rbx
-    popq %rdx
-    popq %rcx
-    popq %r8
-    popq %r9
-    popq %r10
-    popq %r11
-    popq %r12
-    popq %r13
-    popq %r14
-    popq %r15
-
-    popq %rcx /* pop RSP */
-    popq %rdx /* pop RIP */
+    movq %rbp, %rcx /* move RIP from sysenter to sysexit register */
+    movq %rbx, %rdx /* move RSP from sysenter to sysexit register */
 
     /*
      * switch to user gs
@@ -92,3 +75,12 @@ FUNCTION (x86_syscall)
     sti
 
     sysexitq
+
+    /*
+     * Use sys_undefined as the syscall handler if the index in %rax is out of
+     * range of the syscall table or if %rax is in range, but the entry in the
+     * syscall table is NULL.
+     */
+.Lundefined_syscall:
+    movq $sys_undefined, %rax
+    jmp .Lsyscall_addr_ready
