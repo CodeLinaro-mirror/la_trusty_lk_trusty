@@ -155,7 +155,7 @@ static int send_req(struct handle* chan,
 
 static int report_crash(struct handle* chan,
                         struct trusty_app* app,
-                        uint32_t crash_reason) {
+                        const struct trusty_error_args* error_args) {
     int rc;
     struct metrics_req req = {};
     struct metrics_report_crash_req args = {};
@@ -166,7 +166,12 @@ static int report_crash(struct handle* chan,
     uuid_to_str(&app->props.uuid, args.app_id);
 
     req.cmd = METRICS_CMD_REPORT_CRASH;
-    args.crash_reason = crash_reason;
+    args.crash_reason = error_args->reason;
+    args.far = error_args->far;
+    memcpy(args.far_hash, error_args->far_hash, sizeof(args.far_hash));
+    args.elr = error_args->elr;
+    memcpy(args.elr_hash, error_args->elr_hash, sizeof(args.elr_hash));
+    args.is_hash = error_args->is_hash;
 
     struct iovec_kern iovs[] = {
             {
@@ -195,7 +200,7 @@ static int report_crash(struct handle* chan,
 
 static int report_exit(struct handle* chan,
                         struct trusty_app* app,
-                        uint32_t exit_code) {
+                        const struct trusty_error_args* error_args) {
     int rc;
     struct metrics_req req = {};
     struct metrics_report_exit_req args = {};
@@ -206,7 +211,7 @@ static int report_exit(struct handle* chan,
     uuid_to_str(&app->props.uuid, args.app_id);
 
     req.cmd = METRICS_CMD_REPORT_EXIT;
-    args.exit_code = exit_code;
+    args.exit_code = error_args->reason;
 
     struct iovec_kern iovs[] = {
             {
@@ -260,7 +265,7 @@ static int report_event_drop(struct handle* chan) {
     return NO_ERROR;
 }
 
-static int on_ta_crash(struct trusty_app* app, uint32_t reason, bool is_crash) {
+static int on_ta_crash(struct trusty_app* app, const struct trusty_error_args* error_args) {
     int rc;
 
     mutex_acquire(&ctx_lock);
@@ -277,12 +282,12 @@ static int on_ta_crash(struct trusty_app* app, uint32_t reason, bool is_crash) {
         goto out;
     }
 
-    if(is_crash) {
-        rc = report_crash(ctx.chan, app, reason);
+    if(error_args->is_crash) {
+        rc = report_crash(ctx.chan, app, error_args);
         ctx.chan_state = CHAN_STATE_WAITING_CRASH_RESP;
     }
     else {
-        rc = report_exit(ctx.chan, app, reason);
+        rc = report_exit(ctx.chan, app, error_args);
         ctx.chan_state = CHAN_STATE_WAITING_EXIT_RESP;
     }
     if (rc != NO_ERROR) {
