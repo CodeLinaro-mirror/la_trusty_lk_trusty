@@ -1665,15 +1665,18 @@ status_t trusty_app_setup_mmio(struct trusty_app* trusty_app,
 
     list_for_every_entry(&trusty_app->props.mmio_entry_list, mmio_entry,
                          struct manifest_mmio_entry, node) {
+        char name[32];
+
         if (mmio_entry->id != mmio_id) {
             continue;
         }
 
         map_size = round_up(map_size, PAGE_SIZE);
+        snprintf(name, sizeof(name), "mmio-%" PRIu32, mmio_id);
 
         ret = vmm_alloc_obj(
-                trusty_app->aspace, "mmio", &mmio_entry->phys_mem_obj.vmm_obj,
-                0, map_size, &va, 0, 0,
+                trusty_app->aspace, name, &mmio_entry->phys_mem_obj.vmm_obj, 0,
+                map_size, &va, 0, 0,
                 ARCH_MMU_FLAG_PERM_USER | ARCH_MMU_FLAG_PERM_NO_EXECUTE);
         if (ret == NO_ERROR) {
             *uaddr_p = (user_addr_t)(uintptr_t)va;
@@ -1800,7 +1803,9 @@ err_aspace:
 
 static void __NO_RETURN trusty_app_exit_etc(int status,
                                             uint32_t crash_reason,
-                                            bool is_crash) {
+                                            bool is_crash,
+                                            uint64_t far,
+                                            uint64_t elr) {
     status_t ret;
     struct trusty_app* app;
     struct trusty_app_notifier* notifier;
@@ -1838,13 +1843,22 @@ static void __NO_RETURN trusty_app_exit_etc(int status,
     }
     /* Do not report normal exits with exit code 0 */
     if (is_crash || crash_reason != 0) {
+        /* Always request obfuscation; logic to conditionally send truth values later */
+        const struct trusty_error_args error_args = {
+            .reason = crash_reason,
+            .is_crash = is_crash,
+            .far = far,
+            .elr = elr,
+            .is_hash = true,
+        };
+
         list_for_every_entry(&app_notifier_list, notifier,
                              struct trusty_app_notifier, node) {
             if (!notifier->crash) {
                 continue;
             }
 
-            ret = notifier->crash(app, crash_reason, is_crash);
+            ret = notifier->crash(app, &error_args);
             if (ret != NO_ERROR) {
                 panic("crash notifier failed(%d) for app %u, %s\n", ret,
                       app->app_id, app->props.app_name);
@@ -1864,11 +1878,11 @@ static void __NO_RETURN trusty_app_exit_etc(int status,
 
 void trusty_app_exit(int status) {
     /* Report exits with non-zero status as crashes */
-    trusty_app_exit_etc(status, (uint32_t)status, false);
+    trusty_app_exit_etc(status, (uint32_t)status, false, 0, 0);
 }
 
-void trusty_app_crash(uint32_t reason) {
-    trusty_app_exit_etc(1 /*EXIT_FAILURE*/, reason, true);
+void trusty_app_crash(uint32_t reason, uint64_t far, uint64_t elr) {
+    trusty_app_exit_etc(1 /*EXIT_FAILURE*/, reason, true, far, elr);
 }
 
 static status_t app_mgr_handle_starting(struct trusty_app* app) {
