@@ -143,4 +143,15 @@ struct dma_pmem {
  */
 #define DMA_FLAG_ALLOW_PARTIAL (0x1 << 3)
 
+/*
+ * If DMA_FLAG_NO_PMEM is set, the caller of prepare_dma should not pass any
+ * dma_pmem structs and must provide a NULL pointer instead.  Memory mapping
+ * will not take place, but cache maintance operations appropriate for the DMA
+ * direction will be called.
+ *
+ * On success prepare_dma() will return 0.
+ *
+ */
+#define DMA_FLAG_NO_PMEM (0x1 << 4)
+
 #endif /* __UAPI_MM_H */
