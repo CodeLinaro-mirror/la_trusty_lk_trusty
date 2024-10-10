@@ -92,4 +92,8 @@ MODULE_DEPS += \
 	trusty/kernel/lib/dtb_service \
 	trusty/kernel/lib/ktipc \
 
+ifeq ($(GENERIC_ARM64_DEBUG),FFA)
+MODULE_DEPS += trusty/kernel/lib/arm_ffa
+endif
+
 include make/module.mk

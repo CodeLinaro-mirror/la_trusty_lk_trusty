@@ -34,6 +34,10 @@
 #include "smc.h"
 #endif
 
+#if GENERIC_ARM64_DEBUG_FFA
+#include <lib/arm_ffa/arm_ffa.h>
+#endif
+
 #if GENERIC_ARM64_DEBUG_UART
 enum uart_type {
     UART_NONE,
@@ -95,6 +99,8 @@ void generic_arm64_setup_uart(void* fdt) {
 void platform_dputc(char c) {
 #if GENERIC_ARM64_DEBUG_SMC_DEBUG_PUTC
     generic_arm64_smc(SMC_FC_DEBUG_PUTC, (unsigned long)c, 0, 0);
+#elif GENERIC_ARM64_DEBUG_FFA
+    arm_ffa_console_log(&c, 1);
 #elif GENERIC_ARM64_DEBUG_UART
     if (!uart_base) {
         return;
