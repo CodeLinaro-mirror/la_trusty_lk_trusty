@@ -362,6 +362,9 @@ long sys_prepare_dma(user_addr_t uaddr,
     if (size == 0)
         return ERR_INVALID_ARGS;
 
+    if ((flags & DMA_FLAG_NO_PMEM) && pmem)
+        return ERR_INVALID_ARGS;
+
     struct trusty_app* trusty_app = current_trusty_app();
     struct vmm_obj_slice slice;
     vmm_obj_slice_init(&slice);
@@ -375,37 +378,42 @@ long sys_prepare_dma(user_addr_t uaddr,
         goto err;
     }
 
-    do {
-        paddr_t paddr;
-        size_t paddr_size;
-        ret = slice.obj->ops->get_page(slice.obj, slice.offset + mapped_size,
-                                       &paddr, &paddr_size);
-        if (ret != NO_ERROR)
-            goto err;
+    /* Check if caller wants physical addresses returned */
+    if (flags & DMA_FLAG_NO_PMEM) {
+        mapped_size = size;
+    } else {
+        do {
+            paddr_t paddr;
+            size_t paddr_size;
+            ret = slice.obj->ops->get_page(
+                    slice.obj, slice.offset + mapped_size, &paddr, &paddr_size);
+            if (ret != NO_ERROR)
+                goto err;
 
-        memset(&kpmem, 0, sizeof(kpmem));
-        kpmem.paddr = paddr;
-        kpmem.size = MIN(size - mapped_size, paddr_size);
+            memset(&kpmem, 0, sizeof(kpmem));
+            kpmem.paddr = paddr;
+            kpmem.size = MIN(size - mapped_size, paddr_size);
 
-        /*
-         * Here, kpmem.size is either the remaining mapping size
-         * (size - mapping_size)
-         * or the distance to a page boundary that is not physically
-         * contiguous with the next page mapped in the given virtual
-         * address range.
-         * In either case it marks the end of the current kpmem record.
-         */
+            /*
+             * Here, kpmem.size is either the remaining mapping size
+             * (size - mapping_size)
+             * or the distance to a page boundary that is not physically
+             * contiguous with the next page mapped in the given virtual
+             * address range.
+             * In either case it marks the end of the current kpmem record.
+             */
 
-        ret = copy_to_user(pmem, &kpmem, sizeof(struct dma_pmem));
-        if (ret != NO_ERROR)
-            goto err;
+            ret = copy_to_user(pmem, &kpmem, sizeof(struct dma_pmem));
+            if (ret != NO_ERROR)
+                goto err;
 
-        pmem += sizeof(struct dma_pmem);
+            pmem += sizeof(struct dma_pmem);
 
-        mapped_size += kpmem.size;
-        entries++;
+            mapped_size += kpmem.size;
+            entries++;
 
-    } while (mapped_size < size && (flags & DMA_FLAG_MULTI_PMEM));
+        } while (mapped_size < size && (flags & DMA_FLAG_MULTI_PMEM));
+    }
 
     if (flags & DMA_FLAG_FROM_DEVICE)
         arch_clean_invalidate_cache_range(vaddr, mapped_size);

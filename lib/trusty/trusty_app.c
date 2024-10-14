@@ -1311,8 +1311,10 @@ static status_t alloc_address_map(struct trusty_app* trusty_app) {
         } else {
             has_guard_low++;
         }
-        if (elf_vaddr_mapped(trusty_app, prg_hdr->p_vaddr + prg_hdr->p_memsz,
-                             PAGE_SIZE)) {
+        if (elf_vaddr_mapped(
+                    trusty_app,
+                    prg_hdr->p_vaddr + round_up(prg_hdr->p_memsz, PAGE_SIZE),
+                    0)) {
             vmm_flags |= VMM_FLAG_NO_END_GUARD;
         } else {
             has_guard_high++;
