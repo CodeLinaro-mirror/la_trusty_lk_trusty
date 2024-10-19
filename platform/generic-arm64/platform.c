@@ -172,6 +172,7 @@ static void platform_after_vm_init(uint level) {
     }
     fdt_size = fdt_totalsize(fdt);
     if (fdt_size > PAGE_SIZE) {
+        fdt_size = page_align(fdt_size);
         dprintf(INFO, "remapping device tree with size 0x%zx\n", fdt_size);
         vmm_free_region(vmm_get_kernel_aspace(), (vaddr_t)fdt);
         ret = vmm_alloc_physical(
