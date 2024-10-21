@@ -133,3 +133,24 @@ struct smc_ret8 arm_ffa_call_error(enum ffa_error err);
  * Return: the values of the CPU registers on return to Trusty.
  */
 struct smc_ret8 arm_ffa_call_msg_wait(void);
+
+/**
+ * arm_ffa_msg_send_direct_resp() - Send a direct message response.
+ *
+ * @direct_req_args: The registers passed to the correspoding direct request
+ *                   message. Must not be %NULL.
+ * @a0: The 1st argument returned as the response.
+ * @a1: The 2nd argument returned as the response.
+ * @a2: The 3rd argument returned as the response.
+ * @a3: The 4th argument returned as the response.
+ * @a4: The 5th argument returned as the response.
+ *
+ * Return: the values of the CPU registers on return to Trusty.
+ */
+struct smc_ret8 arm_ffa_msg_send_direct_resp(
+        const struct smc_ret8* direct_req_regs,
+        ulong a0,
+        ulong a1,
+        ulong a2,
+        ulong a3,
+        ulong a4);
