@@ -126,3 +126,10 @@ status_t arm_ffa_rx_release(void);
  * Return: the values of the CPU registers on return to Trusty.
  */
 struct smc_ret8 arm_ffa_call_error(enum ffa_error err);
+
+/**
+ * arm_ffa_call_msg_wait() - Invoke FFA_MSG_WAIT.
+ *
+ * Return: the values of the CPU registers on return to Trusty.
+ */
+struct smc_ret8 arm_ffa_call_msg_wait(void);
