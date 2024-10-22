@@ -365,6 +365,10 @@ struct smc_ret8 arm_ffa_call_error(enum ffa_error err) {
     return smc8(SMC_FC_FFA_ERROR, target, (ulong)err, 0, 0, 0, 0, 0);
 }
 
+struct smc_ret8 arm_ffa_call_msg_wait(void) {
+    return smc8(SMC_FC_FFA_MSG_WAIT, 0, 0, 0, 0, 0, 0, 0);
+}
+
 static status_t arm_ffa_rx_release_is_implemented(bool* is_implemented) {
     bool is_implemented_val;
     status_t res = arm_ffa_call_features(SMC_FC_FFA_RX_RELEASE,
