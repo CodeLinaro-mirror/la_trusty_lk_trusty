@@ -360,6 +360,49 @@ static status_t arm_ffa_call_rx_release(void) {
     }
 }
 
+struct smc_ret8 arm_ffa_call_error(enum ffa_error err) {
+    long target = 0; /* Target must be zero (MBZ) at secure FF-A instances */
+    return smc8(SMC_FC_FFA_ERROR, target, (ulong)err, 0, 0, 0, 0, 0);
+}
+
+struct smc_ret8 arm_ffa_call_msg_wait(void) {
+    return smc8(SMC_FC_FFA_MSG_WAIT, 0, 0, 0, 0, 0, 0, 0);
+}
+
+struct smc_ret8 arm_ffa_msg_send_direct_resp(
+        const struct smc_ret8* direct_req_regs,
+        ulong a0,
+        ulong a1,
+        ulong a2,
+        ulong a3,
+        ulong a4) {
+    ulong fid;
+    uint32_t sender_receiver_id;
+    uint32_t flags;
+
+    DEBUG_ASSERT(direct_req_regs);
+    switch (direct_req_regs->r0) {
+    case SMC_FC_FFA_MSG_SEND_DIRECT_REQ:
+        fid = SMC_FC_FFA_MSG_SEND_DIRECT_RESP;
+        break;
+    case SMC_FC64_FFA_MSG_SEND_DIRECT_REQ:
+        fid = SMC_FC64_FFA_MSG_SEND_DIRECT_RESP;
+        break;
+    default:
+        dprintf(CRITICAL, "Invalid direct request function id %lx\n",
+                direct_req_regs->r0);
+        return arm_ffa_call_error(FFA_ERROR_INVALID_PARAMETERS);
+    }
+
+    /* Copy and flip the sender from the direct message request */
+    sender_receiver_id =
+            (direct_req_regs->r1 >> 16) | ((uint32_t)ffa_local_id << 16);
+    /* Copy the flags as well */
+    flags = direct_req_regs->r2;
+
+    return smc8(fid, sender_receiver_id, flags, a0, a1, a2, a3, a4);
+}
+
 static status_t arm_ffa_rx_release_is_implemented(bool* is_implemented) {
     bool is_implemented_val;
     status_t res = arm_ffa_call_features(SMC_FC_FFA_RX_RELEASE,
