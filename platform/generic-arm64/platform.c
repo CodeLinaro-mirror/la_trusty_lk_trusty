@@ -63,7 +63,12 @@
 #define GICR_SIZE (0x40000 * SMP_MAX_CPUS)
 #endif
 #endif
-#endif /* GIC_VERSION */
+#elif HAFNIUM
+#include <hf/types.h>
+#define ARM_GENERIC_TIMER_INT HF_VIRTUAL_TIMER_INTID
+#else
+#error "Unknown interrupt library"
+#endif
 
 extern ulong lk_boot_args[4];
 
