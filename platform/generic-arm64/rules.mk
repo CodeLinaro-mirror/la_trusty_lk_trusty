@@ -46,6 +46,7 @@ GLOBAL_INCLUDES += \
 	$(LOCAL_DIR)/include
 
 ifeq (true,$(call TOBOOL,$(HAFNIUM)))
+MODULE_DEFINES += HAFNIUM=1
 MODULE_DEPS += dev/interrupt/hafnium
 else
 MODULE_DEFINES += GIC_VERSION=$(GIC_VERSION)
