@@ -24,6 +24,8 @@
 #pragma once
 
 #include <arch/ops.h>
+#include <interface/arm_ffa/arm_ffa.h>
+#include <lib/smc/smc.h>
 #include <stdbool.h>
 
 /**
@@ -115,3 +117,12 @@ status_t arm_ffa_mem_retrieve_next_frag(
  * Return: 0 on success, LK error code on failure.
  */
 status_t arm_ffa_rx_release(void);
+
+/**
+ * arm_ffa_call_error() - Report an error.
+ *
+ * @err: FF-A error code from &enum ffa_error.
+ *
+ * Return: the values of the CPU registers on return to Trusty.
+ */
+struct smc_ret8 arm_ffa_call_error(enum ffa_error err);

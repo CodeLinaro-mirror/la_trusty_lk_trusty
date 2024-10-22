@@ -360,6 +360,11 @@ static status_t arm_ffa_call_rx_release(void) {
     }
 }
 
+struct smc_ret8 arm_ffa_call_error(enum ffa_error err) {
+    long target = 0; /* Target must be zero (MBZ) at secure FF-A instances */
+    return smc8(SMC_FC_FFA_ERROR, target, (ulong)err, 0, 0, 0, 0, 0);
+}
+
 static status_t arm_ffa_rx_release_is_implemented(bool* is_implemented) {
     bool is_implemented_val;
     status_t res = arm_ffa_call_features(SMC_FC_FFA_RX_RELEASE,
