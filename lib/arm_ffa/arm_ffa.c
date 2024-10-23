@@ -45,6 +45,7 @@ static void* ffa_tx;
 static void* ffa_rx;
 static bool supports_ns_bit = false;
 static bool supports_rx_release = false;
+static bool console_log_is_unsupported;
 
 static mutex_t ffa_rxtx_buffer_lock = MUTEX_INITIAL_VALUE(ffa_rxtx_buffer_lock);
 
@@ -355,6 +356,93 @@ static status_t arm_ffa_call_rx_release(void) {
         default:
             return ERR_NOT_VALID;
         }
+    default:
+        return ERR_NOT_VALID;
+    }
+}
+
+struct smc_ret8 arm_ffa_call_error(enum ffa_error err) {
+    long target = 0; /* Target must be zero (MBZ) at secure FF-A instances */
+    return smc8(SMC_FC_FFA_ERROR, target, (ulong)err, 0, 0, 0, 0, 0);
+}
+
+struct smc_ret8 arm_ffa_call_msg_wait(void) {
+    return smc8(SMC_FC_FFA_MSG_WAIT, 0, 0, 0, 0, 0, 0, 0);
+}
+
+struct smc_ret8 arm_ffa_msg_send_direct_resp(
+        const struct smc_ret8* direct_req_regs,
+        ulong a0,
+        ulong a1,
+        ulong a2,
+        ulong a3,
+        ulong a4) {
+    ulong fid;
+    uint32_t sender_receiver_id;
+    uint32_t flags;
+
+    DEBUG_ASSERT(direct_req_regs);
+    switch (direct_req_regs->r0) {
+    case SMC_FC_FFA_MSG_SEND_DIRECT_REQ:
+        fid = SMC_FC_FFA_MSG_SEND_DIRECT_RESP;
+        break;
+    case SMC_FC64_FFA_MSG_SEND_DIRECT_REQ:
+        fid = SMC_FC64_FFA_MSG_SEND_DIRECT_RESP;
+        break;
+    default:
+        dprintf(CRITICAL, "Invalid direct request function id %lx\n",
+                direct_req_regs->r0);
+        return arm_ffa_call_error(FFA_ERROR_INVALID_PARAMETERS);
+    }
+
+    /* Copy and flip the sender from the direct message request */
+    sender_receiver_id =
+            (direct_req_regs->r1 >> 16) | ((uint32_t)ffa_local_id << 16);
+    /* Copy the flags as well */
+    flags = direct_req_regs->r2;
+
+    return smc8(fid, sender_receiver_id, flags, a0, a1, a2, a3, a4);
+}
+
+ssize_t arm_ffa_console_log(const char* buf, size_t len) {
+    struct smc_ret8 smc_ret;
+
+    if (console_log_is_unsupported) {
+        return ERR_NOT_SUPPORTED;
+    }
+    if (!len) {
+        /* Nothing to print, just return */
+        return 0;
+    }
+    if (len != 1) {
+        /* TODO: support more than one character */
+        len = 1;
+    }
+
+    smc_ret = smc8(SMC_FC_FFA_CONSOLE_LOG, len, (ulong)buf[0], 0, 0, 0, 0, 0);
+    switch ((uint32_t)smc_ret.r0) {
+    case SMC_FC_FFA_SUCCESS:
+    case SMC_FC64_FFA_SUCCESS:
+        return len;
+
+    case SMC_FC_FFA_ERROR:
+        switch ((int32_t)smc_ret.r2) {
+        case FFA_ERROR_NOT_SUPPORTED:
+            console_log_is_unsupported = true;
+            return ERR_NOT_SUPPORTED;
+        case FFA_ERROR_INVALID_PARAMETERS:
+            return ERR_INVALID_ARGS;
+        case FFA_ERROR_RETRY:
+            /* FFA_ERROR_RETRY returns how many characters were printed */
+            return (uint32_t)smc_ret.r3;
+        default:
+            return ERR_NOT_VALID;
+        }
+
+    case SMC_UNKNOWN:
+        console_log_is_unsupported = true;
+        return ERR_NOT_SUPPORTED;
+
     default:
         return ERR_NOT_VALID;
     }
