@@ -45,6 +45,7 @@ static void* ffa_tx;
 static void* ffa_rx;
 static bool supports_ns_bit = false;
 static bool supports_rx_release = false;
+static bool console_log_is_unsupported;
 
 static mutex_t ffa_rxtx_buffer_lock = MUTEX_INITIAL_VALUE(ffa_rxtx_buffer_lock);
 
@@ -401,6 +402,50 @@ struct smc_ret8 arm_ffa_msg_send_direct_resp(
     flags = direct_req_regs->r2;
 
     return smc8(fid, sender_receiver_id, flags, a0, a1, a2, a3, a4);
+}
+
+ssize_t arm_ffa_console_log(const char* buf, size_t len) {
+    struct smc_ret8 smc_ret;
+
+    if (console_log_is_unsupported) {
+        return ERR_NOT_SUPPORTED;
+    }
+    if (!len) {
+        /* Nothing to print, just return */
+        return 0;
+    }
+    if (len != 1) {
+        /* TODO: support more than one character */
+        len = 1;
+    }
+
+    smc_ret = smc8(SMC_FC_FFA_CONSOLE_LOG, len, (ulong)buf[0], 0, 0, 0, 0, 0);
+    switch ((uint32_t)smc_ret.r0) {
+    case SMC_FC_FFA_SUCCESS:
+    case SMC_FC64_FFA_SUCCESS:
+        return len;
+
+    case SMC_FC_FFA_ERROR:
+        switch ((int32_t)smc_ret.r2) {
+        case FFA_ERROR_NOT_SUPPORTED:
+            console_log_is_unsupported = true;
+            return ERR_NOT_SUPPORTED;
+        case FFA_ERROR_INVALID_PARAMETERS:
+            return ERR_INVALID_ARGS;
+        case FFA_ERROR_RETRY:
+            /* FFA_ERROR_RETRY returns how many characters were printed */
+            return (uint32_t)smc_ret.r3;
+        default:
+            return ERR_NOT_VALID;
+        }
+
+    case SMC_UNKNOWN:
+        console_log_is_unsupported = true;
+        return ERR_NOT_SUPPORTED;
+
+    default:
+        return ERR_NOT_VALID;
+    }
 }
 
 static status_t arm_ffa_rx_release_is_implemented(bool* is_implemented) {
