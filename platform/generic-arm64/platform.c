@@ -22,7 +22,6 @@
  */
 
 #include <debug.h>
-#include <dev/interrupt/arm_gic.h>
 #include <dev/timer/arm_generic.h>
 #include <inttypes.h>
 #include <kernel/vm.h>
@@ -37,6 +36,9 @@
 #if ARM64_BOOT_PROTOCOL_X0_MEMSIZE || ARCH_ARM
 #include "smc.h"
 #endif
+
+#ifdef GIC_VERSION
+#include <dev/interrupt/arm_gic.h>
 
 #define ARM_GENERIC_TIMER_INT_CNTV 27
 #define ARM_GENERIC_TIMER_INT_CNTPS 29
@@ -60,6 +62,12 @@
 #else
 #define GICR_SIZE (0x40000 * SMP_MAX_CPUS)
 #endif
+#endif
+#elif HAFNIUM
+#include <hf/types.h>
+#define ARM_GENERIC_TIMER_INT HF_VIRTUAL_TIMER_INTID
+#else
+#error "Unknown interrupt library"
 #endif
 
 extern ulong lk_boot_args[4];
@@ -147,6 +155,7 @@ static paddr_t generic_arm64_get_reg_base(int reg) {
 #endif
 
 static void platform_after_vm_init(uint level) {
+#ifdef GIC_VERSION
 #if ARM64_BOOT_PROTOCOL_X0_MEMSIZE || ARCH_ARM
     paddr_t gicc = generic_arm64_get_reg_base(SMC_GET_GIC_BASE_GICC);
     paddr_t gicd = generic_arm64_get_reg_base(SMC_GET_GIC_BASE_GICD);
@@ -230,6 +239,7 @@ static void platform_after_vm_init(uint level) {
             .gicr_size = GICR_SIZE,
     };
     arm_gic_init_map(&init_info);
+#endif /* GIC_VERSION */
 
     /* initialize the timer block */
     arm_generic_timer_init(ARM_GENERIC_TIMER_INT, 0);
