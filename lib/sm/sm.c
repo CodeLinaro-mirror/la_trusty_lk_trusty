@@ -234,7 +234,8 @@ static void sm_sched_nonsecure_fiq_loop(long ret, struct smc32_args* args) {
 }
 
 /* must be called with irqs disabled */
-static void sm_return_and_wait_for_next_stdcall(long ret, int cpu) {
+static enum handler_return sm_return_and_wait_for_next_stdcall(long ret,
+                                                               int cpu) {
     struct smc32_args args = SMC32_ARGS_INITIAL_VALUE(args);
 
     do {
@@ -254,7 +255,8 @@ static void sm_return_and_wait_for_next_stdcall(long ret, int cpu) {
             ret = sm_queue_stdcall(&args);
         }
     } while (ret);
-    sm_intc_enable_interrupts();
+
+    return sm_intc_enable_interrupts();
 }
 
 static void sm_irq_return_ns(void) {
@@ -344,6 +346,8 @@ static int sm_wait_for_smcall(void* arg) {
     LTRACEF("wait for stdcalls, on cpu %d\n", arch_curr_cpu_num());
 
     while (true) {
+        enum handler_return resched;
+
         /*
          * Disable interrupts so stdcallstate.active_cpu does not
          * change to or from this cpu after checking it below.
@@ -359,7 +363,9 @@ static int sm_wait_for_smcall(void* arg) {
         else
             ret = SM_ERR_NOP_DONE;
 
-        sm_return_and_wait_for_next_stdcall(ret, cpu);
+        resched = sm_return_and_wait_for_next_stdcall(ret, cpu);
+        if (resched == INT_RESCHEDULE)
+            thread_preempt();
 
         /* Re-enable interrupts (needed for SMC_SC_NOP) */
         arch_enable_ints();
