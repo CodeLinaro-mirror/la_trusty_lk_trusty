@@ -339,6 +339,31 @@ err:
     return ret;
 }
 
+static uint enter_smcall_critical_section(void) {
+    /*
+     * Disable interrupts so stdcallstate.active_cpu does not
+     * change to or from this cpu after checking it in the critical
+     * section.
+     */
+    arch_disable_ints();
+
+    /* Switch to sm-stdcall if sm_queue_stdcall woke it up */
+    thread_yield();
+
+    return arch_curr_cpu_num();
+}
+
+static void exit_smcall_critical_section(long ret, uint cpu) {
+    enum handler_return resched;
+
+    resched = sm_return_and_wait_for_next_stdcall(ret, cpu);
+    if (resched == INT_RESCHEDULE)
+        thread_preempt();
+
+    /* Re-enable interrupts (needed for SMC_SC_NOP) */
+    arch_enable_ints();
+}
+
 static int sm_wait_for_smcall(void* arg) {
     int cpu;
     long ret = 0;
@@ -346,29 +371,14 @@ static int sm_wait_for_smcall(void* arg) {
     LTRACEF("wait for stdcalls, on cpu %d\n", arch_curr_cpu_num());
 
     while (true) {
-        enum handler_return resched;
+        cpu = enter_smcall_critical_section();
 
-        /*
-         * Disable interrupts so stdcallstate.active_cpu does not
-         * change to or from this cpu after checking it below.
-         */
-        arch_disable_ints();
-
-        /* Switch to sm-stdcall if sm_queue_stdcall woke it up */
-        thread_yield();
-
-        cpu = arch_curr_cpu_num();
         if (cpu == stdcallstate.active_cpu)
             ret = sm_get_stdcall_ret();
         else
             ret = SM_ERR_NOP_DONE;
 
-        resched = sm_return_and_wait_for_next_stdcall(ret, cpu);
-        if (resched == INT_RESCHEDULE)
-            thread_preempt();
-
-        /* Re-enable interrupts (needed for SMC_SC_NOP) */
-        arch_enable_ints();
+        exit_smcall_critical_section(ret, cpu);
     }
 }
 
