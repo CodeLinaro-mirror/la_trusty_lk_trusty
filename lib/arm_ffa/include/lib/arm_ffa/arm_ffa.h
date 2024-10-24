@@ -154,3 +154,13 @@ struct smc_ret8 arm_ffa_msg_send_direct_resp(
         ulong a2,
         ulong a3,
         ulong a4);
+
+/**
+ * arm_ffa_console_log() - Output a buffer using %FFA_CONSOLE_LOG.
+ *
+ * @buf: The buffer to print.
+ * @len: The length of the buffer to print.
+ *
+ * Return: the number of characters successfully printed, or an error code.
+ */
+ssize_t arm_ffa_console_log(const char* buf, size_t len);

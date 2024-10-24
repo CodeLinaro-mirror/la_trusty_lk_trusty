@@ -68,6 +68,7 @@ MODULE_INCLUDES += \
 
 MODULE_DEPS += \
 	dev/timer/arm_generic \
+	dev/virtio/vsock-rust \
 
 GLOBAL_DEFINES += \
 	MEMBASE=$(MEMBASE) \
@@ -91,5 +92,9 @@ MODULE_DEPS += \
 	trusty/kernel/lib/dtb_embedded \
 	trusty/kernel/lib/dtb_service \
 	trusty/kernel/lib/ktipc \
+
+ifeq ($(GENERIC_ARM64_DEBUG),FFA)
+MODULE_DEPS += trusty/kernel/lib/arm_ffa
+endif
 
 include make/module.mk
