@@ -22,8 +22,8 @@
  */
 
 #include <debug.h>
-#include <dev/interrupt/arm_gic.h>
 #include <dev/timer/arm_generic.h>
+#include <err.h>
 #include <inttypes.h>
 #include <kernel/vm.h>
 #include <lib/device_tree/libfdt_helpers.h>
@@ -31,12 +31,16 @@
 #include <platform/gic.h>
 #include <string.h>
 #include <sys/types.h>
+#include <vsock/vsock.h>
 
 #include "debug.h"
 
 #if ARM64_BOOT_PROTOCOL_X0_MEMSIZE || ARCH_ARM
 #include "smc.h"
 #endif
+
+#ifdef GIC_VERSION
+#include <dev/interrupt/arm_gic.h>
 
 #define ARM_GENERIC_TIMER_INT_CNTV 27
 #define ARM_GENERIC_TIMER_INT_CNTPS 29
@@ -60,6 +64,12 @@
 #else
 #define GICR_SIZE (0x40000 * SMP_MAX_CPUS)
 #endif
+#endif
+#elif HAFNIUM
+#include <hf/types.h>
+#define ARM_GENERIC_TIMER_INT HF_VIRTUAL_TIMER_INTID
+#else
+#error "Unknown interrupt library"
 #endif
 
 extern ulong lk_boot_args[4];
@@ -146,7 +156,27 @@ static paddr_t generic_arm64_get_reg_base(int reg) {
 
 #endif
 
+int static pci_init_fdt(const void* fdt) {
+    int fdt_pci_offset =
+            fdt_node_offset_by_compatible(fdt, 0, "pci-host-cam-generic");
+    if (fdt_pci_offset < 0) {
+        dprintf(CRITICAL, "failed to find pci device tree node\n");
+        return ERR_NOT_FOUND;
+    }
+
+    paddr_t pci_paddr;
+    size_t pci_size;
+    int ret = fdt_helper_get_reg(fdt, fdt_pci_offset, 0, &pci_paddr, &pci_size);
+    if (ret) {
+        dprintf(CRITICAL, "failed to find get reg, err %d\n", ret);
+        return ERR_NOT_VALID;
+    }
+
+    return pci_init_mmio(pci_paddr, pci_size, 1 << 11);
+}
+
 static void platform_after_vm_init(uint level) {
+#ifdef GIC_VERSION
 #if ARM64_BOOT_PROTOCOL_X0_MEMSIZE || ARCH_ARM
     paddr_t gicc = generic_arm64_get_reg_base(SMC_GET_GIC_BASE_GICC);
     paddr_t gicd = generic_arm64_get_reg_base(SMC_GET_GIC_BASE_GICD);
@@ -172,6 +202,7 @@ static void platform_after_vm_init(uint level) {
     }
     fdt_size = fdt_totalsize(fdt);
     if (fdt_size > PAGE_SIZE) {
+        fdt_size = page_align(fdt_size);
         dprintf(INFO, "remapping device tree with size 0x%zx\n", fdt_size);
         vmm_free_region(vmm_get_kernel_aspace(), (vaddr_t)fdt);
         ret = vmm_alloc_physical(
@@ -229,9 +260,14 @@ static void platform_after_vm_init(uint level) {
             .gicr_size = GICR_SIZE,
     };
     arm_gic_init_map(&init_info);
+#endif /* GIC_VERSION */
 
     /* initialize the timer block */
     arm_generic_timer_init(ARM_GENERIC_TIMER_INT, 0);
+
+#if ARM64_BOOT_PROTOCOL_X0_DTB
+    pci_init_fdt(fdt); /* ignore pci init errors */
+#endif
 }
 
 LK_INIT_HOOK(platform_after_vm, platform_after_vm_init, LK_INIT_LEVEL_VM + 1);
