@@ -8,8 +8,8 @@ MODULE_SRCS += \
 	$(LOCAL_DIR)/src/lib.rs \
 
 MODULE_LIBRARY_DEPS += \
-	external/rust/crates/acpi \
-	external/rust/crates/log \
+	$(call FIND_CRATE,acpi) \
+	$(call FIND_CRATE,log) \
 	dev/virtio/vsock-rust \
 
 include make/library.mk
