@@ -24,6 +24,8 @@
 #pragma once
 
 #include <arch/ops.h>
+#include <interface/arm_ffa/arm_ffa.h>
+#include <lib/smc/smc.h>
 #include <stdbool.h>
 
 /**
@@ -115,3 +117,50 @@ status_t arm_ffa_mem_retrieve_next_frag(
  * Return: 0 on success, LK error code on failure.
  */
 status_t arm_ffa_rx_release(void);
+
+/**
+ * arm_ffa_call_error() - Report an error.
+ *
+ * @err: FF-A error code from &enum ffa_error.
+ *
+ * Return: the values of the CPU registers on return to Trusty.
+ */
+struct smc_ret8 arm_ffa_call_error(enum ffa_error err);
+
+/**
+ * arm_ffa_call_msg_wait() - Invoke FFA_MSG_WAIT.
+ *
+ * Return: the values of the CPU registers on return to Trusty.
+ */
+struct smc_ret8 arm_ffa_call_msg_wait(void);
+
+/**
+ * arm_ffa_msg_send_direct_resp() - Send a direct message response.
+ *
+ * @direct_req_args: The registers passed to the correspoding direct request
+ *                   message. Must not be %NULL.
+ * @a0: The 1st argument returned as the response.
+ * @a1: The 2nd argument returned as the response.
+ * @a2: The 3rd argument returned as the response.
+ * @a3: The 4th argument returned as the response.
+ * @a4: The 5th argument returned as the response.
+ *
+ * Return: the values of the CPU registers on return to Trusty.
+ */
+struct smc_ret8 arm_ffa_msg_send_direct_resp(
+        const struct smc_ret8* direct_req_regs,
+        ulong a0,
+        ulong a1,
+        ulong a2,
+        ulong a3,
+        ulong a4);
+
+/**
+ * arm_ffa_console_log() - Output a buffer using %FFA_CONSOLE_LOG.
+ *
+ * @buf: The buffer to print.
+ * @len: The length of the buffer to print.
+ *
+ * Return: the number of characters successfully printed, or an error code.
+ */
+ssize_t arm_ffa_console_log(const char* buf, size_t len);
