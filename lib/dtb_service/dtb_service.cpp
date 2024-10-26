@@ -21,12 +21,17 @@
  * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
+/* Guards uses of trusty/kernel/lib/shared/binder_discover */
+#define ENABLE_KERNEL_BINDER (0)
+
 #include <err.h>
 #include <kernel/vm.h>
 #include <lib/dtb_service/dtb_service.h>
 #include <lib/ktipc/ktipc.h>
+#if ENABLE_KERNEL_BINDER
 #include <lib/shared/binder_discover/binder_discover.h>
 #include <lib/shared/device_tree/service/device_tree_service.h>
+#endif
 #include <lib/trusty/ipc.h>
 #include <lib/vmm_obj_service/vmm_obj_service.h>
 #include <libfdt.h>
@@ -149,6 +154,7 @@ int dtb_service_add(const void* dtb,
         return ERR_INVALID_ARGS;
     }
 
+#if ENABLE_KERNEL_BINDER
     auto dt = android::sp<com::android::trusty::device_tree::DeviceTree>::make(
             static_cast<const unsigned char*>(dtb), dtb_size);
     int err = binder_discover_add_service(dt_port, dt);
@@ -156,10 +162,13 @@ int dtb_service_add(const void* dtb,
         TRACEF("error adding service (%d)\n", err);
         return ERR_GENERIC;
     }
+#endif
 
     int rc = dtb_service_add_user(dtb, dtb_size, dtb_port, server);
     if (rc < 0) {
+#if ENABLE_KERNEL_BINDER
         binder_discover_remove_service(dt_port);
+#endif
         return rc;
     }
 
