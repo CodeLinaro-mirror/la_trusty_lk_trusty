@@ -25,6 +25,9 @@
 
 #include <sys/types.h>
 
+/* Unknown SMC (defined by ARM DEN 0028A(0.9.0) */
+#define SMC_UNKNOWN 0xFFFFFFFFU
+
 struct smc_ret8 {
     ulong r0;
     ulong r1;
