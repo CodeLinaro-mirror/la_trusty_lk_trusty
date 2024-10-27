@@ -68,6 +68,7 @@ MODULE_INCLUDES += \
 
 MODULE_DEPS += \
 	dev/timer/arm_generic \
+	dev/virtio/vsock-rust \
 
 GLOBAL_DEFINES += \
 	MEMBASE=$(MEMBASE) \
