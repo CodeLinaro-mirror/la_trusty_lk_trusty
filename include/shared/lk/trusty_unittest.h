@@ -23,12 +23,21 @@
 
 #pragma once
 
+#include <inttypes.h>
 #include <lk/compiler.h>
 #include <lk/list.h>
 #include <stdbool.h>
 #include <string.h>
 
 __BEGIN_CDECLS
+
+/*
+ * This function returns a time in nanoseconds based on hardware counters
+ * it is expected to:
+ *  - Be non-wrapping or have very long (years) roll-over period
+ *  - Have a resolution below 100nsc
+ */
+uint64_t get_current_time_ns(void);
 
 /*
  * Test functions can be defined with:
@@ -95,18 +104,20 @@ __BEGIN_CDECLS
 
 /**
  * struct test_context - struct representing the state of a test run.
- * @tests_total:    Number of conditions checked
- * @tests_skipped:  Number of tests skipped
- * @tests_disabled: Number of disabled tests skipped
- * @tests_failed:   Number of conditions failed
- * @inst_name:      Name of the current parameter instantiation
- * @suite_name:     Name of the current test suite
- * @param_name:     Name of the current parameter
- * @test_name:      Name of current test case
- * @test_param:     The current test parameter
- * @all_ok:         State of current test case
- * @skipped:        Current test was skipped.
- * @hard_fail:      Type of test failure (when @all_ok is false)
+ * @tests_total:      Number of conditions checked
+ * @tests_skipped:    Number of tests skipped
+ * @tests_disabled:   Number of disabled tests skipped
+ * @tests_failed:     Number of conditions failed
+ * @inst_name:        Name of the current parameter instantiation
+ * @suite_name:       Name of the current test suite
+ * @param_name:       Name of the current parameter
+ * @test_name:        Name of current test case
+ * @test_param:       The current test parameter
+ * @all_ok:           State of current test case
+ * @skipped:          Current test was skipped.
+ * @hard_fail:        Type of test failure (when @all_ok is false)
+ * @test_start_time:  Test Start Time in ns
+ * @suite_duration_ms:Test Suite duration in ms
  */
 struct test_context {
     unsigned int tests_total;
@@ -121,6 +132,8 @@ struct test_context {
     bool all_ok;
     bool skipped;
     bool hard_fail;
+    uint64_t test_start_time;
+    uint64_t suite_duration_ms;
 };
 
 /**
@@ -191,27 +204,55 @@ static struct test_context _test_context;
 static struct list_node _test_list = LIST_INITIAL_VALUE(_test_list);
 
 /*
+ * Count of the list of tests.
+ */
+static size_t _test_list_count = 0;
+
+/*
  * List of parameter generators. Parameter generators  are added by a
  * __attribute__((constructor)) function per instantiation defined with
  * INSTANTIATE_TEST_SUITE_P.
  */
 static struct list_node _test_param_list = LIST_INITIAL_VALUE(_test_param_list);
 
-static inline void trusty_unittest_print_status_name(const char* suite_name,
-                                                     const char* test_name,
-                                                     const char* status) {
+static inline void trusty_unittest_print_status_name_duration(
+        const char* suite_name,
+        const char* test_name,
+        const char* status,
+        const char* duration_ms) {
     if (_test_context.test_param) {
-        trusty_unittest_printf("[ %s ] %s/%s.%s/%s\n", status,
+        trusty_unittest_printf("[ %s ] %s/%s.%s/%s%s\n", status,
                                _test_context.inst_name, suite_name, test_name,
-                               _test_context.param_name);
+                               _test_context.param_name, duration_ms);
     } else {
-        trusty_unittest_printf("[ %s ] %s.%s\n", status, suite_name, test_name);
+        trusty_unittest_printf("[ %s ] %s.%s%s\n", status, suite_name,
+                               test_name, duration_ms);
     }
 }
 
+static inline void trusty_unittest_print_status_name(const char* suite_name,
+                                                     const char* test_name,
+                                                     const char* status) {
+    trusty_unittest_print_status_name_duration(suite_name, test_name, status,
+                                               "");
+}
+
 static inline void trusty_unittest_print_status(const char* status) {
-    trusty_unittest_print_status_name(_test_context.suite_name,
-                                      _test_context.test_name, status);
+    trusty_unittest_print_status_name_duration(
+            _test_context.suite_name, _test_context.test_name, status, "");
+}
+
+static inline void trusty_unittest_print_status_duration(
+        const char* status,
+        uint64_t test_duration_ms) {
+    char duration_str[16] = "";
+
+    /* print duration at end of test case */
+    snprintf(duration_str, sizeof(duration_str), " (%" PRIu64 " ms)",
+             test_duration_ms);
+    trusty_unittest_print_status_name_duration(_test_context.suite_name,
+                                               _test_context.test_name, status,
+                                               (const char*)duration_str);
 }
 
 static inline void TEST_BEGIN_FUNC(const char* suite_name,
@@ -223,15 +264,23 @@ static inline void TEST_BEGIN_FUNC(const char* suite_name,
     _test_context.skipped = false;
     _test_context.tests_total++;
     trusty_unittest_print_status("RUN     ");
+    /*
+     * initialize the test start time
+     * (after the print status is slightly better)
+     */
+    _test_context.test_start_time = get_current_time_ns();
 }
 
 static inline void TEST_END_FUNC(void) {
+    uint64_t test_duration_ms =
+            (get_current_time_ns() - _test_context.test_start_time) / 1000000;
+    _test_context.suite_duration_ms += test_duration_ms;
     if (_test_context.skipped) {
-        trusty_unittest_print_status(" SKIPPED");
+        trusty_unittest_print_status_duration(" SKIPPED", test_duration_ms);
     } else if (_test_context.all_ok) {
-        trusty_unittest_print_status("      OK");
+        trusty_unittest_print_status_duration("      OK", test_duration_ms);
     } else {
-        trusty_unittest_print_status(" FAILED ");
+        trusty_unittest_print_status_duration(" FAILED ", test_duration_ms);
     }
     _test_context.test_name = NULL;
 }
@@ -273,6 +322,7 @@ static inline void TEST_END_FUNC(void) {
                                                                              \
     __attribute__((constructor)) void suite_name##_##test_name##_add(void) { \
         list_add_tail(&_test_list, &suite_name##_##test_name##_node.node);   \
+        ++_test_list_count;                                                  \
     }                                                                        \
                                                                              \
     static void suite_name##_##test_name##_inner argp
@@ -481,6 +531,7 @@ static inline const void* test_gen_combined_param(void* priv, int i) {
         DELETE_PAREN param_gen;                                              \
                                                                              \
         list_add_tail(&_test_param_list, &param_node.node);                  \
+        ++_test_list_count;                                                  \
     }
 
 static inline bool has_disabled_prefix(const char* str) {
@@ -566,6 +617,13 @@ static inline bool RUN_ALL_SUITE_TESTS(const char* suite) {
     _test_context.tests_failed = 0;
     _test_context.test_param = NULL;
     _test_context.param_name = param_str;
+    _test_context.suite_duration_ms = 0;
+
+    if (!suite) {
+        trusty_unittest_printf(
+                "[==========] Running %zu tests from all test suites.\n",
+                _test_list_count);
+    }
 
     /* Run all the non-parameterized tests in the suite */
     run_test_suite(suite, false);
@@ -594,8 +652,9 @@ static inline bool RUN_ALL_SUITE_TESTS(const char* suite) {
         }
     }
 
-    trusty_unittest_printf("[==========] %d tests ran.\n",
-                           _test_context.tests_total);
+    trusty_unittest_printf(
+            "[==========] %d tests ran (%" PRIu64 " ms total).\n",
+            _test_context.tests_total, _test_context.suite_duration_ms);
     if (_test_context.tests_total != _test_context.tests_failed) {
         trusty_unittest_printf(
                 "[  PASSED  ] %d tests.\n",
