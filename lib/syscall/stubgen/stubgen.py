@@ -131,19 +131,13 @@ SECTION_GNU_NOTE_PROPERTY_AARCH64_FEATURES(GNU_NOTE_FEATURE_AARCH64_BTI)
 .global _trusty_%(sys_fn)s
 .type _trusty_%(sys_fn)s,STT_FUNC
 _trusty_%(sys_fn)s:
-    pushfq
-    pushq %%rbp
-    pushq %%rbx
     pushq %%r15
     movq $__NR_%(sys_fn)s, %%rax
-    leaq .L%(sys_fn)s_sysreturn(%%rip), %%rbx
-    movq %%rsp, %%rbp
-    sysenter
-.L%(sys_fn)s_sysreturn:
+    movq %%rcx, %%r10
+    movq %%rsp, %%r15
+    syscall
+    movq %%r15, %%rsp
     popq %%r15
-    popq %%rbx
-    popq %%rbp
-    popfq
     ret
 .size _trusty_%(sys_fn)s,.-_trusty_%(sys_fn)s
 """),

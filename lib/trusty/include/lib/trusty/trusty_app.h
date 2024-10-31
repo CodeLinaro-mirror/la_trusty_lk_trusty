@@ -35,6 +35,11 @@
 #include <stdbool.h>
 #include <sys/types.h>
 
+/**
+ * SHA512 output size
+ */
+#define HASH_SIZE_BYTES 64
+
 enum app_state {
     APP_NOT_RUNNING = 0,
     APP_STARTING,
@@ -206,7 +211,7 @@ status_t trusty_app_request_start_by_port(const char* port_path,
                                           const uuid_t* uuid);
 
 void trusty_app_exit(int status) __NO_RETURN;
-void trusty_app_crash(uint32_t) __NO_RETURN;
+void trusty_app_crash(uint32_t reason, uint64_t far, uint64_t elr) __NO_RETURN;
 status_t trusty_app_setup_mmio(struct trusty_app* trusty_app,
                                uint32_t mmio_id,
                                user_addr_t* uaddr_p,
@@ -215,11 +220,21 @@ void trusty_app_forall(void (*fn)(struct trusty_app* ta, void* data),
                        void* data);
 void trusty_thread_exit(int status);
 
+struct trusty_error_args {
+    uint32_t reason;
+    bool is_crash;
+    uint64_t far;
+    uint8_t far_hash[HASH_SIZE_BYTES];
+    uint64_t elr;
+    uint8_t elr_hash[HASH_SIZE_BYTES];
+    bool is_hash;
+};
+
 struct trusty_app_notifier {
     struct list_node node;
     status_t (*startup)(struct trusty_app* app);
     status_t (*shutdown)(struct trusty_app* app);
-    status_t (*crash)(struct trusty_app* app, uint32_t reason, bool is_crash);
+    status_t (*crash)(struct trusty_app* app, const struct trusty_error_args* error_args);
 };
 
 /*
