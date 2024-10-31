@@ -43,6 +43,8 @@ ifeq ($(GENERIC_OBJ_DIR), )
 $(error GENERIC_OBJ_DIR must be specified)
 endif
 
+GENERIC_FLAGS += --sysroot $(CLANG_HOST_SYSROOT)
+
 # Group the source files so we can differ the flags between C, C++, and assembly.
 GENERIC_C_SRCS := $(filter %.c,$(GENERIC_SRCS))
 GENERIC_C_OBJS := $(addprefix $(GENERIC_OBJ_DIR)/,$(patsubst %.c,%.o,$(GENERIC_C_SRCS)))
