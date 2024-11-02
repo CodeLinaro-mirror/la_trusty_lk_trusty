@@ -177,7 +177,16 @@ static long sm_queue_stdcall(struct smc32_args* args) {
 
     if (stdcallstate.event.signaled || stdcallstate.done) {
         if (args->smc_nr == SMC_SC_RESTART_LAST &&
-            stdcallstate.active_cpu == -1) {
+            stdcallstate.args.client_id != args->client_id) {
+            dprintf(CRITICAL,
+                    "%s: cpu %d, unexpected restart, "
+                    "client %" PRIx64 " != %" PRIx64 "\n",
+                    __func__, cpu, stdcallstate.args.client_id,
+                    args->client_id);
+            ret = SM_ERR_UNEXPECTED_RESTART;
+            goto err;
+        } else if (args->smc_nr == SMC_SC_RESTART_LAST &&
+                   stdcallstate.active_cpu == -1) {
             stdcallstate.restart_count++;
             LTRACEF_LEVEL(3, "cpu %d, restart std call, restart_count %d\n",
                           cpu, stdcallstate.restart_count);
