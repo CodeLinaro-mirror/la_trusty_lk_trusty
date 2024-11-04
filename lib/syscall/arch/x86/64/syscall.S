@@ -24,62 +24,72 @@
 #include <asm.h>
 
 #define SYSCALL_ENTRY_SIZE    0x08
+#define SYSCALL_STACK_OFF     0x08
 
+/*
+ * Entry state:
+ * %rax: syscall number set by syscall stub
+ * %rdi: 1st argument
+ * %rsi: 2nd argument
+ * %rdx: 3rd argument
+ * %rcx: return address saved by syscall instructions (4th argument in ABI)
+ * %r8: 5th argument (unused?)
+ * %r9: 6th argument (unused?)
+ * %r10: 4th argument copied from %rcx by syscall stub
+ * %r11: flags saved by syscall instructions
+ * %rsp: user-space stack (ignored)
+ * %r15: user-space stack saved by stub
+ */
 FUNCTION (x86_syscall)
+    /* clear user-space controlled stack pointer */
+    xor %esp, %esp
+
     /* switch to kernel gs */
     swapgs
+    movq  %gs:SYSCALL_STACK_OFF, %rsp
 
     sti
-    pushq %rbx /* Ring 3 return address */
-    pushq %rbp /* Ring 3 RSP */
+    pushq %rcx /* Ring 3 return address */
+    pushq %r15 /* Ring 3 RSP */
+    movq  %r10, %rcx
 
-    pushq %r15
-    pushq %r14
-    pushq %r13
-    pushq %r12
-    pushq %r11
-    pushq %r10
-    pushq %r9
-    pushq %r8
-    pushq %rcx
-    pushq %rdx
-    pushq %rbx
-    pushq %rbp
-    pushq %rsi
-    pushq %rdi
+    pushq %r11 /* saved flags */
+    subq  $0x8, %rsp /* align stack */
 
-    movq %rdx,%r9
+    /* Check if syscall index (%rax) is in range */
+    cmp $nr_syscalls, %rax
+    jae .Lundefined_syscall
+
+    /* Load entry from syscall table */
+    movq syscall_table(,%rax,SYSCALL_ENTRY_SIZE), %rax
+
+    /* Check if syscall entry is NULL */
+    test %rax, %rax
+    jz .Lundefined_syscall
+
+    /* Call syscall handler now in %rax */
+.Lsyscall_addr_ready:
+    call *%rax
+
     /*
-     * Arranging params to pass to sysenter handling
-     * syscall table is long. Multiplication to find offset.
-     * Multiplier different for 32 and 64
+     * Clear non-callee saved registers to avoid leaking kernel data to
+     * user-space.
+     * Skip floating/vector registers since the kernel is not allowed to use
+     * them.
+     * Skip 4th argument (%rcx) and %r11 since they get overwritten with
+     * user-space pointers or flags below.
      */
-    movq $SYSCALL_ENTRY_SIZE, %r15
-    /* Result is stored in RAX. Before multiplication RAX contains syscall No. */
+    xor %edi, %edi /* clear 1st argument/temporary register */
+    xor %esi, %esi /* clear 2nd argument/temporary register */
+    xor %edx, %edx /* clear 3rd argument/temporary register */
+    xor %r8d, %r8d /* clear 5th argument/temporary register */
+    xor %r9d, %r9d /* clear 6th argument/temporary register */
+    xor %r10d, %r10d /* clear temporary register */
 
-    mul %r15
-    movq $syscall_table, %r14
-    add %r14, %rax
-    movq %r9,%rdx
-    call *(%rax)
-
-    popq %rdi
-    popq %rsi
-    popq %rbp
-    popq %rbx
-    popq %rdx
-    popq %rcx
-    popq %r8
-    popq %r9
-    popq %r10
-    popq %r11
-    popq %r12
-    popq %r13
-    popq %r14
-    popq %r15
-
-    popq %rcx /* pop RSP */
-    popq %rdx /* pop RIP */
+    addq  $0x8, %rsp /* remove stack alignment padding */
+    popq %r11 /* saved flags */
+    popq %r15 /* pop RSP */
+    popq %rcx /* pop RIP */
 
     /*
      * switch to user gs
@@ -89,6 +99,29 @@ FUNCTION (x86_syscall)
      */
     cli
     swapgs
-    sti
 
-    sysexitq
+    /*
+     * Clear kernel stack pointer to avoid leaking ASLR info. We don't restore
+     * the user-space stack pointer here, since sysret can trigger a fault and
+     * we don't want that fault handler to use a user-space controlled stack
+     * pointer. A 0 stack pointer will trigger a double fault instead.
+     */
+    xor %esp, %esp
+
+    /*
+     * Exit state:
+     * %rax: return code
+     * %rcx: return address used by sysret instruction
+     * %r11: saved flags used by sysret instruction
+     * %r15: user-space stack used by stub
+     */
+    sysretq
+
+    /*
+     * Use sys_undefined as the syscall handler if the index in %rax is out of
+     * range of the syscall table or if %rax is in range, but the entry in the
+     * syscall table is NULL.
+     */
+.Lundefined_syscall:
+    movq $sys_undefined, %rax
+    jmp .Lsyscall_addr_ready
