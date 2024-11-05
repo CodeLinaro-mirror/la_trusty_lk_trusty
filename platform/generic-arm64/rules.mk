@@ -33,8 +33,10 @@ endif
 ARM_CPU := armv8-a
 WITH_SMP := 1
 
+ifeq (false,$(call TOBOOL,$(HAFNIUM)))
 ifneq (2,$(GIC_VERSION))
 ARM_MERGE_FIQ_IRQ := true
+endif
 endif
 
 MEMBASE ?= 0
@@ -43,8 +45,13 @@ MEMSIZE ?= 1
 GLOBAL_INCLUDES += \
 	$(LOCAL_DIR)/include
 
-MODULE_DEFINES += \
-	GIC_VERSION=$(GIC_VERSION) \
+ifeq (true,$(call TOBOOL,$(HAFNIUM)))
+MODULE_DEFINES += HAFNIUM=1
+MODULE_DEPS += dev/interrupt/hafnium
+else
+MODULE_DEFINES += GIC_VERSION=$(GIC_VERSION)
+MODULE_DEPS += dev/interrupt/arm_gic
+endif
 
 GENERIC_ARM64_DEBUG ?= SMC_DEBUG_PUTC
 GLOBAL_DEFINES += GENERIC_ARM64_DEBUG_$(GENERIC_ARM64_DEBUG)=1
@@ -60,8 +67,8 @@ MODULE_INCLUDES += \
 	$(TRUSTY_TOP)/trusty/kernel/lib/sm/include \
 
 MODULE_DEPS += \
-	dev/interrupt/arm_gic \
-	dev/timer/arm_generic
+	dev/timer/arm_generic \
+	dev/virtio/vsock-rust \
 
 GLOBAL_DEFINES += \
 	MEMBASE=$(MEMBASE) \
@@ -85,5 +92,9 @@ MODULE_DEPS += \
 	trusty/kernel/lib/dtb_embedded \
 	trusty/kernel/lib/dtb_service \
 	trusty/kernel/lib/ktipc \
+
+ifeq ($(GENERIC_ARM64_DEBUG),FFA)
+MODULE_DEPS += trusty/kernel/lib/arm_ffa
+endif
 
 include make/module.mk
