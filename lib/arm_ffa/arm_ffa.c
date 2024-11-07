@@ -46,6 +46,10 @@ static void* ffa_rx;
 static bool supports_ns_bit = false;
 static bool supports_rx_release = false;
 static bool console_log_is_unsupported;
+static bool ffa_version_checked;
+static status_t ffa_version_res;
+static uint16_t ffa_version_major;
+static uint16_t ffa_version_minor;
 
 static mutex_t ffa_rxtx_buffer_lock = MUTEX_INITIAL_VALUE(ffa_rxtx_buffer_lock);
 
@@ -99,6 +103,27 @@ static status_t arm_ffa_call_version(uint16_t major,
     *minor_ret = FFA_VERSION_TO_MINOR(smc_ret.r0);
 
     return NO_ERROR;
+}
+
+static status_t arm_ffa_check_version(void) {
+    if (ffa_version_checked) {
+        return ffa_version_res;
+    }
+
+    ffa_version_res = arm_ffa_call_version(
+            FFA_CURRENT_VERSION_MAJOR, FFA_CURRENT_VERSION_MINOR,
+            &ffa_version_major, &ffa_version_minor);
+    if (ffa_version_res == NO_ERROR &&
+        (FFA_CURRENT_VERSION_MAJOR != ffa_version_major ||
+         FFA_CURRENT_VERSION_MINOR > ffa_version_minor)) {
+        /*
+         * When trusty supports more FF-A versions downgrade may be possible
+         */
+        ffa_version_res = ERR_OUT_OF_RANGE;
+    }
+
+    ffa_version_checked = true;
+    return ffa_version_res;
 }
 
 /* TODO: When adding support for FFA version 1.1 feature ids should be added. */
@@ -440,6 +465,7 @@ struct smc_ret8 arm_ffa_msg_send_direct_resp(
 
 ssize_t arm_ffa_console_log(const char* buf, size_t len) {
     struct smc_ret8 smc_ret;
+    status_t res;
 
     if (console_log_is_unsupported) {
         return ERR_NOT_SUPPORTED;
@@ -451,6 +477,11 @@ ssize_t arm_ffa_console_log(const char* buf, size_t len) {
     if (len != 1) {
         /* TODO: support more than one character */
         len = 1;
+    }
+
+    res = arm_ffa_check_version();
+    if (res != NO_ERROR) {
+        return res;
     }
 
     smc_ret = smc8(SMC_FC_FFA_CONSOLE_LOG, len, (ulong)buf[0], 0, 0, 0, 0, 0);
@@ -896,8 +927,6 @@ status_t arm_ffa_mem_relinquish(uint64_t handle) {
 
 static status_t arm_ffa_setup(void) {
     status_t res;
-    uint16_t ver_major_ret;
-    uint16_t ver_minor_ret;
     bool is_implemented;
     size_t buf_size_log2;
     size_t ref_count_num_bits;
@@ -910,18 +939,15 @@ static status_t arm_ffa_setup(void) {
     void* rx_vaddr;
     struct list_node page_list = LIST_INITIAL_VALUE(page_list);
 
-    res = arm_ffa_call_version(FFA_CURRENT_VERSION_MAJOR,
-                               FFA_CURRENT_VERSION_MINOR, &ver_major_ret,
-                               &ver_minor_ret);
+    res = arm_ffa_check_version();
     if (res != NO_ERROR) {
-        TRACEF("No compatible FF-A version found\n");
+        if (res == ERR_OUT_OF_RANGE) {
+            TRACEF("Incompatible FF-A version, %" PRIu16 ".%" PRIu16 "\n",
+                   ffa_version_major, ffa_version_minor);
+        } else {
+            TRACEF("No compatible FF-A version found (err=%d)\n", res);
+        }
         return res;
-    } else if (FFA_CURRENT_VERSION_MAJOR != ver_major_ret ||
-               FFA_CURRENT_VERSION_MINOR > ver_minor_ret) {
-        /* When trusty supports more FF-A versions downgrade may be possible */
-        TRACEF("Incompatible FF-A interface version, %" PRIu16 ".%" PRIu16 "\n",
-               ver_major_ret, ver_minor_ret);
-        return ERR_NOT_SUPPORTED;
     }
 
     res = arm_ffa_call_id_get(&ffa_local_id);
