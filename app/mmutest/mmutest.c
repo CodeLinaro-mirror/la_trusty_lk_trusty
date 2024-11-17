@@ -1199,9 +1199,8 @@ TEST_F(mmutest_res_group, reserve_group_release_ref) {
     ASSERT_EQ(NO_ERROR, vmm_free_aspace(_state->aspace));
     _state->aspace = NULL;
     ASSERT_EQ(true, obj_has_only_ref(&slice.obj->obj, &slice.obj_ref));
-test_abort:
-    if (slice_init == NO_ERROR && obj_has_ref(&slice.obj->obj))
-        obj_del_ref(&slice.obj->obj, &slice.obj_ref, NULL);
+    vmm_obj_slice_release(&slice);
+test_abort:;
 }
 
 TEST_F(mmutest_res_group, no_physical_inner_obj) {
@@ -1221,6 +1220,7 @@ TEST_F(mmutest_res_group, no_physical_inner_obj) {
     ASSERT_EQ(PAGE_SIZE, slice.size);
     ASSERT_EQ(NO_ERROR, vmm_free_region(_state->aspace, (vaddr_t)ptr));
     ASSERT_EQ(true, obj_has_only_ref(&slice.obj->obj, &slice.obj_ref));
+    vmm_obj_slice_release(&slice);
 test_abort:;
 }
 
