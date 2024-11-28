@@ -361,6 +361,40 @@ static status_t arm_ffa_call_rx_release(void) {
     }
 }
 
+#if WITH_SMP
+static status_t ffa_call_secondary_ep_register(void) {
+    struct smc_ret8 smc_ret;
+    paddr_t secondary_ep_paddr;
+    extern char _start[];
+
+    secondary_ep_paddr = vaddr_to_paddr(_start);
+
+    smc_ret = smc8(SMC_FC64_FFA_SECONDARY_EP_REGISTER, secondary_ep_paddr, 0, 0,
+                   0, 0, 0, 0);
+    switch ((uint32_t)smc_ret.r0) {
+    case SMC_FC_FFA_SUCCESS:
+    case SMC_FC64_FFA_SUCCESS:
+        return NO_ERROR;
+
+    case SMC_FC_FFA_ERROR:
+        switch ((int)smc_ret.r2) {
+        case FFA_ERROR_NOT_SUPPORTED:
+            return ERR_NOT_SUPPORTED;
+        case FFA_ERROR_INVALID_PARAMETERS:
+            return ERR_INVALID_ARGS;
+        default:
+            return ERR_NOT_VALID;
+        }
+
+    case SMC_UNKNOWN:
+        return ERR_NOT_SUPPORTED;
+
+    default:
+        return ERR_NOT_VALID;
+    }
+}
+#endif /* WITH_SMP */
+
 struct smc_ret8 arm_ffa_call_error(enum ffa_error err) {
     long target = 0; /* Target must be zero (MBZ) at secure FF-A instances */
     return smc8(SMC_FC_FFA_ERROR, target, (ulong)err, 0, 0, 0, 0, 0);
@@ -996,6 +1030,16 @@ static void arm_ffa_init(uint level) {
 
     if (res == NO_ERROR) {
         arm_ffa_init_is_success = true;
+
+#if WITH_SMP
+        res = ffa_call_secondary_ep_register();
+        if (res == ERR_NOT_SUPPORTED) {
+            LTRACEF("FFA_SECONDARY_EP_REGISTER is not supported\n");
+        } else if (res != NO_ERROR) {
+            TRACEF("Failed to register secondary core entry point (err=%d)\n",
+                   res);
+        }
+#endif
     } else {
         TRACEF("Failed to initialize FF-A (err=%d)\n", res);
     }
