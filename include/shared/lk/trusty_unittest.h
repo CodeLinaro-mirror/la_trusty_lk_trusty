@@ -204,26 +204,23 @@ static struct test_context _test_context;
 static struct list_node _test_list = LIST_INITIAL_VALUE(_test_list);
 
 /*
- * Count of the list of tests.
- */
-static size_t _test_list_count = 0;
-
-/*
  * List of parameter generators. Parameter generators  are added by a
  * __attribute__((constructor)) function per instantiation defined with
  * INSTANTIATE_TEST_SUITE_P.
  */
 static struct list_node _test_param_list = LIST_INITIAL_VALUE(_test_param_list);
 
-static inline void trusty_unittest_print_status_name_duration(
+static inline void trusty_unittest_print_status_name_param_duration(
+        const char* status,
+        const char* param_gen_inst_name, /* parameter generator instance name */
         const char* suite_name,
         const char* test_name,
-        const char* status,
+        const char* param_name,
         const char* duration_ms) {
-    if (_test_context.test_param) {
+    if (param_gen_inst_name) {
         trusty_unittest_printf("[ %s ] %s/%s.%s/%s%s\n", status,
-                               _test_context.inst_name, suite_name, test_name,
-                               _test_context.param_name, duration_ms);
+                               param_gen_inst_name, suite_name, test_name,
+                               param_name, duration_ms);
     } else {
         trusty_unittest_printf("[ %s ] %s.%s%s\n", status, suite_name,
                                test_name, duration_ms);
@@ -233,13 +230,15 @@ static inline void trusty_unittest_print_status_name_duration(
 static inline void trusty_unittest_print_status_name(const char* suite_name,
                                                      const char* test_name,
                                                      const char* status) {
-    trusty_unittest_print_status_name_duration(suite_name, test_name, status,
-                                               "");
+    trusty_unittest_print_status_name_param_duration(
+            status, _test_context.inst_name, suite_name, test_name,
+            _test_context.param_name, "");
 }
 
 static inline void trusty_unittest_print_status(const char* status) {
-    trusty_unittest_print_status_name_duration(
-            _test_context.suite_name, _test_context.test_name, status, "");
+    trusty_unittest_print_status_name_param_duration(
+            status, _test_context.inst_name, _test_context.suite_name,
+            _test_context.test_name, _test_context.param_name, "");
 }
 
 static inline void trusty_unittest_print_status_duration(
@@ -250,9 +249,10 @@ static inline void trusty_unittest_print_status_duration(
     /* print duration at end of test case */
     snprintf(duration_str, sizeof(duration_str), " (%" PRIu64 " ms)",
              test_duration_ms);
-    trusty_unittest_print_status_name_duration(_test_context.suite_name,
-                                               _test_context.test_name, status,
-                                               (const char*)duration_str);
+    trusty_unittest_print_status_name_param_duration(
+            status, _test_context.inst_name, _test_context.suite_name,
+            _test_context.test_name, _test_context.param_name,
+            (const char*)duration_str);
 }
 
 static inline void TEST_BEGIN_FUNC(const char* suite_name,
@@ -322,7 +322,6 @@ static inline void TEST_END_FUNC(void) {
                                                                              \
     __attribute__((constructor)) void suite_name##_##test_name##_add(void) { \
         list_add_tail(&_test_list, &suite_name##_##test_name##_node.node);   \
-        ++_test_list_count;                                                  \
     }                                                                        \
                                                                              \
     static void suite_name##_##test_name##_inner argp
@@ -531,7 +530,6 @@ static inline const void* test_gen_combined_param(void* priv, int i) {
         DELETE_PAREN param_gen;                                              \
                                                                              \
         list_add_tail(&_test_param_list, &param_node.node);                  \
-        ++_test_list_count;                                                  \
     }
 
 static inline bool has_disabled_prefix(const char* str) {
@@ -539,49 +537,205 @@ static inline bool has_disabled_prefix(const char* str) {
     return strncmp(str, disabled_prefix, strlen(disabled_prefix)) == 0;
 }
 
-static inline bool test_is_disabled(struct test_list_node* entry) {
+static inline bool trusty_unittest_test_is_disabled(
+        struct test_list_node* entry) {
     return has_disabled_prefix(entry->suite) ||
            has_disabled_prefix(entry->name);
 }
 
-static bool test_suite_instantiated(const char* suite) {
+/**
+ * trusty_unittest_count_param_entries - Count parameter entries for a given
+ * test suite.
+ *
+ * @suite: Name of test suite associated with the parameters
+ *         suite is never going to be NULL (see invocation),
+ *         no need to guard against this case.
+ *
+ * For each parameter generator associated with the suite, accrue
+ * the number of parameter entries.
+ *
+ * Not meant for external use.
+ *
+ * Return: count of parameter entries
+ */
+static int trusty_unittest_count_param_entries(
+        struct test_list_node* test_case) {
+    int param_count = 0;
+    int i;
     struct test_param_list_node* param_entry;
+    bool has_param_gen = 0;
+    bool invalid_run = false;
+    /*
+     * for each parameter generator associated with the suite,
+     * accrue the number of parameter entries
+     */
     list_for_every_entry(&_test_param_list, param_entry,
                          struct test_param_list_node, node) {
-        if (!strcmp(suite, param_entry->suite)) {
-            return true;
+        if (!strcmp(test_case->suite, param_entry->suite)) {
+            i = 0;
+            has_param_gen = true;
+            /* For each parameter from the generator */
+            while (param_entry->param_gen.gen_param(param_entry->param_gen.priv,
+                                                    i)) {
+                i++;
+            }
+            if (!i) {
+                /*
+                 * No parameter entries: parameterized test case exist
+                 * but the test generator is empty
+                 */
+                trusty_unittest_print_status_name_param_duration(
+                        " FAILED ", param_entry->inst_name, test_case->suite,
+                        test_case->name,
+                        "NO PARAMS: Parameterized Test Case Generator without Params!",
+                        "");
+                invalid_run = true;
+            }
+            param_count += i;
+        }
+    }
+    /*
+     * No parameter generator: parameterized test case exist
+     * but the test suite is not associated with any param generator
+     */
+    if (!has_param_gen) {
+        trusty_unittest_print_status_name_param_duration(
+                " FAILED ", "NO PARAM GENERATOR", test_case->suite,
+                test_case->name,
+                "NO PARAMS: Parameterized Test Case without Param Generator!",
+                "");
+    }
+    return invalid_run ? 0 : param_count;
+}
+
+/**
+ * trusty_unittest_has_parameterized_test_case - test suite with parameterized
+ * test cases
+ *
+ * @suite: Name of test suite associated with the parameters.
+ *         suite is never going to be NULL (see invocation),
+ *         no need to guard against this case.
+ *
+ * Check whether a test suite has parameterized test cases.
+ * Not meant for external use.
+ *
+ * Return: True if parameterized test
+ */
+static bool trusty_unittest_has_parameterized_test_case(const char* suite) {
+    struct test_list_node* test_case;
+    list_for_every_entry(&_test_list, test_case, struct test_list_node, node) {
+        if (!strcmp(suite, test_case->suite)) {
+            if (test_case->needs_param) {
+                return true;
+            }
         }
     }
     return false;
 }
 
-static void run_test_suite(const char* suite, bool needs_param) {
+/**
+ * trusty_unittest_count_test_cases - Count test cases associated with test
+ * suite.
+ *
+ * @suite: Name of test suite.
+ *         When suite is NULL, all test cases from all test suites are counted.
+ *
+ * This test case count shall comply to the GTest parser requirements
+ * and thus shall not include disabled test cases.
+ * Not meant for external use.
+ *
+ * Return: count of test cases, -1 in case of detected test suite coding error
+ */
+static int trusty_unittest_count_test_cases(const char* suite) {
+    struct test_list_node* test_case;
+    struct test_param_list_node* param_entry;
+    bool test_code_error = false;
+    size_t test_case_count = 0;
+    bool disabled;
+    int param_entries = 0;
+    const char* param_entries_suite = NULL;
+    int current_test_case_count;
+    /* count all non parameterized and parameterized test cases */
+    list_for_every_entry(&_test_list, test_case, struct test_list_node, node) {
+        /* exclude tests not part of the requested suite */
+        if (suite && strcmp(suite, test_case->suite)) {
+            continue;
+        }
+        /* only count non-disabled test case as required by the GTest parser */
+        disabled = trusty_unittest_test_is_disabled(test_case);
+        if (test_case->needs_param) {
+            if (!param_entries_suite || !param_entries ||
+                strcmp(param_entries_suite, test_case->suite)) {
+                /* count param_entries for test_case->suite */
+                param_entries = trusty_unittest_count_param_entries(test_case);
+                param_entries_suite = test_case->suite;
+            }
+            if (!param_entries) {
+                /*
+                 * Test code error shall be fixed and will prevent test
+                 * execution however we don't bail right away with the goal of
+                 * logging all erroneous test cases.
+                 */
+                test_code_error = true;
+                continue;
+            }
+            current_test_case_count = param_entries;
+        } else {
+            current_test_case_count = 1;
+        }
+        if (!disabled) {
+            /* non parameterized (singular) test case */
+            test_case_count += current_test_case_count;
+        }
+    }
+    /*
+     * Search for a test coding issue where a test generator exists
+     * but is not backed by existing test case
+     */
+    list_for_every_entry(&_test_param_list, param_entry,
+                         struct test_param_list_node, node) {
+        if (!trusty_unittest_has_parameterized_test_case(param_entry->suite)) {
+            test_code_error = true;
+            trusty_unittest_print_status_name_param_duration(
+                    " FAILED ", param_entry->inst_name, param_entry->suite,
+                    "NO_TESTS", "Parameter Generator without tests!", "");
+        }
+    }
+    return test_code_error ? -1 : test_case_count;
+}
+
+/**
+ * trusty_unittest_run_test_suite - run each test case associated with test
+ * suite.
+ *
+ * @suite:      Name of test suite
+ *              when suite is NULL, all test cases
+ *              from all test suites are executed.
+ * @needs_param: when true run the parameterised test cases,
+ *               otherwise run the non-parameterised test cases
+ *
+ * Not meant for external use.
+ *
+ * Return: count of executed test cases
+ */
+static int trusty_unittest_run_test_suite(const char* suite, bool needs_param) {
     struct test_list_node* entry;
-    bool valid_suite = false;
+    int test_case_count = 0;
 
     list_for_every_entry(&_test_list, entry, struct test_list_node, node) {
         if ((!suite || !strcmp(suite, entry->suite)) &&
             (entry->needs_param == needs_param)) {
-            valid_suite = true;
-            if (test_is_disabled(entry)) {
+            if (trusty_unittest_test_is_disabled(entry)) {
                 trusty_unittest_print_status_name(entry->suite, entry->name,
                                                   "DISABLED");
                 _test_context.tests_disabled++;
             } else {
+                test_case_count++;
                 entry->func();
             }
         }
-        if (!needs_param && entry->needs_param &&
-            !test_suite_instantiated(entry->suite)) {
-            trusty_unittest_print_status_name(entry->suite, entry->name,
-                                              "NO PARAM");
-            _test_context.tests_failed++;
-        }
     }
-    if (needs_param && !valid_suite) {
-        trusty_unittest_print_status_name(suite, "[NO TESTS]", " FAILED ");
-        _test_context.tests_failed++;
-    }
+    return test_case_count;
 }
 
 /*
@@ -612,21 +766,26 @@ static inline bool RUN_ALL_SUITE_TESTS(const char* suite) {
     const void* test_param;
     int i;
     char param_str[64];
+    int actual_test_count = 0;
+    int expected_test_count = trusty_unittest_count_test_cases(suite);
+    if (expected_test_count == -1) {
+        trusty_unittest_printf("Test Coding Error - aborting execution.\n");
+        return false;
+    }
+
+    trusty_unittest_printf(
+            "[==========] Running %d tests from %s test suite%s.\n",
+            expected_test_count, suite ? suite : "all", suite ? "" : "s");
+
     _test_context.tests_total = 0;
     _test_context.tests_disabled = 0;
     _test_context.tests_failed = 0;
     _test_context.test_param = NULL;
+    _test_context.inst_name = NULL;
     _test_context.param_name = param_str;
     _test_context.suite_duration_ms = 0;
-
-    if (!suite) {
-        trusty_unittest_printf(
-                "[==========] Running %zu tests from all test suites.\n",
-                _test_list_count);
-    }
-
     /* Run all the non-parameterized tests in the suite */
-    run_test_suite(suite, false);
+    actual_test_count = trusty_unittest_run_test_suite(suite, false);
 
     /* For each parameter generator associated with the suite */
     list_for_every_entry(&_test_param_list, param_entry,
@@ -646,15 +805,36 @@ static inline bool RUN_ALL_SUITE_TESTS(const char* suite) {
                     snprintf(param_str, sizeof(param_str), "%d", i);
                 }
                 /* Run all the parameterized tests in the suite */
-                run_test_suite(param_entry->suite, true);
+                actual_test_count += trusty_unittest_run_test_suite(
+                        param_entry->suite, true);
                 i++;
             }
         }
+    }
+    if (actual_test_count != expected_test_count) {
+        trusty_unittest_printf("[ RUN      ] %s.test_count_match_check\n",
+                               suite ? suite : "all_suites");
+        trusty_unittest_printf(
+                "[----------] %d tests ran, but expected %d tests.\n",
+                actual_test_count, expected_test_count);
+        trusty_unittest_print_status_name(suite ? suite : "all_suites",
+                                          "test_count_match_check", " FAILED ");
+        ++_test_context.tests_failed;
+        ++_test_context.tests_total;
+    } else if (actual_test_count == 0 && _test_context.tests_disabled == 0) {
+        trusty_unittest_printf("[ RUN      ] %s.test_count_empty_check\n",
+                               suite ? suite : "all_suites");
+        trusty_unittest_printf("[----------] 0 tests but none disabled.\n");
+        trusty_unittest_print_status_name(suite ? suite : "all_suites",
+                                          "test_count_empty_check", " FAILED ");
+        ++_test_context.tests_failed;
+        ++_test_context.tests_total;
     }
 
     trusty_unittest_printf(
             "[==========] %d tests ran (%" PRIu64 " ms total).\n",
             _test_context.tests_total, _test_context.suite_duration_ms);
+
     if (_test_context.tests_total != _test_context.tests_failed) {
         trusty_unittest_printf(
                 "[  PASSED  ] %d tests.\n",
