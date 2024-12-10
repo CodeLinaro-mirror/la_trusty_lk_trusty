@@ -106,4 +106,13 @@ ifeq ($(GENERIC_ARM64_DEBUG),FFA)
 MODULE_DEPS += trusty/kernel/lib/arm_ffa
 endif
 
+# MMIO Guard support
+MMIO_GUARD_ENABLED ?= false
+ifeq (true,$(call TOBOOL,$(MMIO_GUARD_ENABLED)))
+MODULE_DEPS += \
+	$(LKROOT)/lib/libhypervisor
+
+MODULE_DEFINES += MMIO_GUARD_ENABLED=1
+endif
+
 include make/module.mk
