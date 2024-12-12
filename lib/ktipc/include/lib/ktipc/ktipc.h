@@ -97,7 +97,7 @@ int ktipc_server_start(struct ktipc_server* server);
 struct ktipc_port_acl {
     uint32_t flags;
     uint32_t uuid_num;
-    const struct uuid** uuids;
+    const struct uuid* const* uuids;
     const void* extra_data;
 };
 
