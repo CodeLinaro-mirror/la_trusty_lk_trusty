@@ -427,3 +427,10 @@ int ktipc_recv_iov(struct handle* chan,
     ipc_put_msg(chan, msg_inf.id);
     return rc;
 }
+
+void ktipc_server_init(struct ktipc_server* ksrv, const char* name) {
+    ksrv->name = name;
+    ksrv->hset = NULL;
+    ksrv->thread = NULL;
+    event_init(&ksrv->have_handles_evt, false, 0);
+}
