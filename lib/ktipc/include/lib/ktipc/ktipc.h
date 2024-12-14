@@ -60,13 +60,7 @@ struct ktipc_server {
  *
  * Return: none
  */
-static inline void ktipc_server_init(struct ktipc_server* ksrv,
-                                     const char* name) {
-    ksrv->name = name;
-    ksrv->hset = NULL;
-    ksrv->thread = NULL;
-    event_init(&ksrv->have_handles_evt, false, 0);
-}
+void ktipc_server_init(struct ktipc_server* ksrv, const char* name);
 
 /**
  *  ktipc_server_start() - start specified ktipc server
