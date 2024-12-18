@@ -60,13 +60,7 @@ struct ktipc_server {
  *
  * Return: none
  */
-static inline void ktipc_server_init(struct ktipc_server* ksrv,
-                                     const char* name) {
-    ksrv->name = name;
-    ksrv->hset = NULL;
-    ksrv->thread = NULL;
-    event_init(&ksrv->have_handles_evt, false, 0);
-}
+void ktipc_server_init(struct ktipc_server* ksrv, const char* name);
 
 /**
  *  ktipc_server_start() - start specified ktipc server
@@ -97,7 +91,7 @@ int ktipc_server_start(struct ktipc_server* server);
 struct ktipc_port_acl {
     uint32_t flags;
     uint32_t uuid_num;
-    const struct uuid** uuids;
+    const struct uuid* const* uuids;
     const void* extra_data;
 };
 
