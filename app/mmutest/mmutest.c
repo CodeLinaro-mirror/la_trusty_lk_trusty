@@ -1071,7 +1071,7 @@ TEST_F(mmutest_pmm, reserve) {
     void* ptr_unused = NULL;
     status_t ret;
     struct vmm_aspace* temp_aspace = NULL;
-    uint max_pages;
+    uint max_pages, temp_aspace_pages;
 
     /* Allocate virtual space without quota or pmm, which should pass */
     ret = vmm_alloc(_state->aspace, "test_reserve",
@@ -1090,9 +1090,9 @@ TEST_F(mmutest_pmm, reserve) {
     ASSERT_GT(max_pages, RESERVE_PAGES);
 
     /* Reserve most pages for temp_aspace, leaving RESERVE_PAGES / 2 free */
-    ret = vmm_create_aspace_with_quota(
-            &temp_aspace, "temp_aspace",
-            PAGE_SIZE * (max_pages - RESERVE_PAGES / 2), 0);
+    temp_aspace_pages = max_pages - (RESERVE_PAGES / 2);
+    ret = vmm_create_aspace_with_quota(&temp_aspace, "temp_aspace",
+                                       PAGE_SIZE * temp_aspace_pages, 0);
     ASSERT_EQ(NO_ERROR, ret);
 
     /* Almost all pages are reserved for temp_aspace quota; this should fail */
@@ -1100,10 +1100,10 @@ TEST_F(mmutest_pmm, reserve) {
                     &ptr_unused, 0, 0, ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(ERR_NO_MEMORY, ret);
 
-    /* Allocate from temp_aspace quota reservation */
+    /* Allocate from the temp_aspace quota reservation; should succeed */
     ptr += PAGE_SIZE * 2;
     ret = vmm_alloc(temp_aspace, "test_from_reserved_success",
-                    PAGE_SIZE * RESERVE_PAGES, &ptr, 0,
+                    PAGE_SIZE * MIN(temp_aspace_pages, RESERVE_PAGES), &ptr, 0,
                     VMM_FLAG_QUOTA | VMM_FLAG_VALLOC_SPECIFIC,
                     ARCH_MMU_FLAG_PERM_NO_EXECUTE);
     ASSERT_EQ(NO_ERROR, ret);
@@ -1199,9 +1199,8 @@ TEST_F(mmutest_res_group, reserve_group_release_ref) {
     ASSERT_EQ(NO_ERROR, vmm_free_aspace(_state->aspace));
     _state->aspace = NULL;
     ASSERT_EQ(true, obj_has_only_ref(&slice.obj->obj, &slice.obj_ref));
-test_abort:
-    if (slice_init == NO_ERROR && obj_has_ref(&slice.obj->obj))
-        obj_del_ref(&slice.obj->obj, &slice.obj_ref, NULL);
+    vmm_obj_slice_release(&slice);
+test_abort:;
 }
 
 TEST_F(mmutest_res_group, no_physical_inner_obj) {
@@ -1221,6 +1220,7 @@ TEST_F(mmutest_res_group, no_physical_inner_obj) {
     ASSERT_EQ(PAGE_SIZE, slice.size);
     ASSERT_EQ(NO_ERROR, vmm_free_region(_state->aspace, (vaddr_t)ptr));
     ASSERT_EQ(true, obj_has_only_ref(&slice.obj->obj, &slice.obj_ref));
+    vmm_obj_slice_release(&slice);
 test_abort:;
 }
 
