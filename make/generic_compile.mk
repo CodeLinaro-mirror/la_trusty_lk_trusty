@@ -47,16 +47,16 @@ GENERIC_FLAGS += --sysroot $(CLANG_HOST_SYSROOT)
 
 # Group the source files so we can differ the flags between C, C++, and assembly.
 GENERIC_C_SRCS := $(filter %.c,$(GENERIC_SRCS))
-GENERIC_C_OBJS := $(addprefix $(GENERIC_OBJ_DIR)/,$(patsubst %.c,%.o,$(GENERIC_C_SRCS)))
+GENERIC_C_OBJS := $(addprefix $(GENERIC_OBJ_DIR)/,$(patsubst %.c,%.c.o,$(GENERIC_C_SRCS)))
 
 GENERIC_CC_SRCS := $(filter %.cc,$(GENERIC_SRCS))
-GENERIC_CC_OBJS := $(addprefix $(GENERIC_OBJ_DIR)/,$(patsubst %.cc,%.o,$(GENERIC_CC_SRCS)))
+GENERIC_CC_OBJS := $(addprefix $(GENERIC_OBJ_DIR)/,$(patsubst %.cc,%.cc.o,$(GENERIC_CC_SRCS)))
 
 GENERIC_CPP_SRCS := $(filter %.cpp,$(GENERIC_SRCS))
-GENERIC_CPP_OBJS := $(addprefix $(GENERIC_OBJ_DIR)/,$(patsubst %.cpp,%.o,$(GENERIC_CPP_SRCS)))
+GENERIC_CPP_OBJS := $(addprefix $(GENERIC_OBJ_DIR)/,$(patsubst %.cpp,%.cpp.o,$(GENERIC_CPP_SRCS)))
 
 GENERIC_ASM_SRCS := $(filter %.S,$(GENERIC_SRCS))
-GENERIC_ASM_OBJS := $(addprefix $(GENERIC_OBJ_DIR)/,$(patsubst %.S,%.o,$(GENERIC_ASM_SRCS)))
+GENERIC_ASM_OBJS := $(addprefix $(GENERIC_OBJ_DIR)/,$(patsubst %.S,%.S.o,$(GENERIC_ASM_SRCS)))
 
 GENERIC_OBJS := $(strip $(GENERIC_C_OBJS) $(GENERIC_CC_OBJS) $(GENERIC_CPP_OBJS) $(GENERIC_ASM_OBJS))
 
@@ -68,25 +68,25 @@ $(GENERIC_OBJS): CPPFLAGS := $(GENERIC_CPPFLAGS)
 $(GENERIC_OBJS): ASMFLAGS := $(GENERIC_ASMFLAGS)
 $(GENERIC_OBJS): LOG_NAME := $(GENERIC_LOG_NAME)
 
-$(GENERIC_C_OBJS): $(GENERIC_OBJ_DIR)/%.o: %.c $(GENERIC_SRCDEPS)
+$(GENERIC_C_OBJS): $(GENERIC_OBJ_DIR)/%.c.o: %.c $(GENERIC_SRCDEPS)
 	@$(call ECHO,$(LOG_NAME),building,$@)
 	@$(MKDIR)
 	$(NOECHO)$(CC) $(FLAGS) $(CFLAGS) -c $< -MMD -o $@
 	@$(call ECHO_DONE_SILENT,$(LOG_NAME),building,$@)
 
-$(GENERIC_CC_OBJS): $(GENERIC_OBJ_DIR)/%.o: %.cc $(GENERIC_SRCDEPS)
+$(GENERIC_CC_OBJS): $(GENERIC_OBJ_DIR)/%.cc.o: %.cc $(GENERIC_SRCDEPS)
 	@$(call ECHO,$(LOG_NAME),building,$@)
 	@$(MKDIR)
 	$(NOECHO)$(CC) $(FLAGS) $(CPPFLAGS) -c $< -MMD -o $@
 	@$(call ECHO_DONE_SILENT,$(LOG_NAME),building,$@)
 
-$(GENERIC_CPP_OBJS): $(GENERIC_OBJ_DIR)/%.o: %.cpp $(GENERIC_SRCDEPS)
+$(GENERIC_CPP_OBJS): $(GENERIC_OBJ_DIR)/%.cpp.o: %.cpp $(GENERIC_SRCDEPS)
 	@$(call ECHO,$(LOG_NAME),building,$@)
 	@$(MKDIR)
 	$(NOECHO)$(CC) $(FLAGS) $(CPPFLAGS) -c $< -MMD -o $@
 	@$(call ECHO_DONE_SILENT,$(LOG_NAME),building,$@)
 
-$(GENERIC_ASM_OBJS): $(GENERIC_OBJ_DIR)/%.o: %.S $(GENERIC_SRCDEPS)
+$(GENERIC_ASM_OBJS): $(GENERIC_OBJ_DIR)/%.S.o: %.S $(GENERIC_SRCDEPS)
 	@$(call ECHO,$(LOG_NAME),building,$@)
 	@$(MKDIR)
 	$(NOECHO)$(CC) $(FLAGS) $(ASMFLAGS) -c $< -MMD -o $@
