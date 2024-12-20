@@ -231,32 +231,45 @@ static struct trusty_percpu_shared_data* get_percpu_share_ptr(uint32_t cpu_nr) {
     return percpu_data_ptr;
 }
 
-/*
- * Following function is called from trusty kernel thread.c
- */
-void platform_cpu_priority_set(uint32_t cpu_nr, uint32_t priority) {
-    spin_lock_saved_state_t state;
-    struct trusty_percpu_shared_data* percpu_data_ptr;
-    uint32_t requested_priority;
-
+static uint32_t cpu_priority_to_shadow(uint32_t current_priority,
+                                       uint32_t priority) {
     /* Ignore the set request by irq-ns-switch-* threads, which exclusively
      * run at the HIGHEST_PRIORITY. The problem is that the irq-ns-switch-*
      * threads run on behalf of linux (or any other normal world client os)
      * and are always the threads that return to linux (client os) while
      * trusty is busy,  but those are not the threads whose priority, the
      * linux side wants to know.
+     *
+     * The only exception is TRUSTY_SHADOW_PRIORITY_IDLE.
+     * We use that to signal to linux that we're done, but we want
+     * the opposite if we got here from the irq threads.
+     * It means an idle thread got interrupted; we would like to actually
+     * return the priority of the next ready thread, but we do not have
+     * that so we return HIGH just in case the next thread could
+     * want that priority.
      */
-    if (priority >= HIGHEST_PRIORITY) {
-        return;
+    if (priority >= HIGHEST_PRIORITY &&
+        current_priority != TRUSTY_SHADOW_PRIORITY_IDLE) {
+        return current_priority;
     }
 
     if (priority >= HIGH_PRIORITY) {
-        requested_priority = TRUSTY_SHADOW_PRIORITY_HIGH;
+        return TRUSTY_SHADOW_PRIORITY_HIGH;
+    } else if (priority <= LOWEST_PRIORITY + 1) {
+        return TRUSTY_SHADOW_PRIORITY_IDLE;
     } else if (priority <= LOW_PRIORITY) {
-        requested_priority = TRUSTY_SHADOW_PRIORITY_LOW;
+        return TRUSTY_SHADOW_PRIORITY_LOW;
     } else {
-        requested_priority = TRUSTY_SHADOW_PRIORITY_NORMAL;
+        return TRUSTY_SHADOW_PRIORITY_NORMAL;
     }
+}
+
+/*
+ * Following function is called from trusty kernel thread.c
+ */
+void platform_cpu_priority_set(uint32_t cpu_nr, uint32_t priority) {
+    spin_lock_saved_state_t state;
+    struct trusty_percpu_shared_data* percpu_data_ptr;
 
     /*
      * if the shared-memory is established and the reuesting
@@ -266,7 +279,8 @@ void platform_cpu_priority_set(uint32_t cpu_nr, uint32_t priority) {
     spin_lock_irqsave(&sched_shared_datalock, state);
     if ((sched_shared_mem) && (cpu_nr < shareinfo.cpu_count)) {
         percpu_data_ptr = get_percpu_share_ptr(cpu_nr);
-        percpu_data_ptr->ask_shadow_priority = requested_priority;
+        percpu_data_ptr->ask_shadow_priority = cpu_priority_to_shadow(
+                percpu_data_ptr->ask_shadow_priority, priority);
     }
     spin_unlock_irqrestore(&sched_shared_datalock, state);
 }
