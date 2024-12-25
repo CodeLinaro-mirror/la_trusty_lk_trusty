@@ -29,6 +29,6 @@ MODULE_SRCS += \
 MODULE_DEPS += \
 	$(LKROOT)/lib/dpc \
 	trusty/kernel/lib/trusty \
-	trusty/user/base/interface/metrics/ \
+	trusty/user/base/interface/metrics \
 
 include make/module.mk
