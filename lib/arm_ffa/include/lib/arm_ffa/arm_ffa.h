@@ -29,6 +29,25 @@
 #include <stdbool.h>
 
 /**
+ * enum arm_ffa_init_state - The current state of FF-A initialization.
+ * @ARM_FFA_INIT_UNINIT: FF-A has not been initialized yet.
+ * @ARM_FFA_INIT_SUCCESS: FF-A has been successfully initialized.
+ * @ARM_FFA_INIT_FAILED: Failed to initialize FF-A.
+ */
+enum arm_ffa_init_state {
+    ARM_FFA_INIT_UNINIT,
+    ARM_FFA_INIT_SUCCESS,
+    ARM_FFA_INIT_FAILED,
+};
+
+/**
+ * arm_ffa_init_state() - Return the current state of FF-A initialization.
+ *
+ * Return: one of the &enum arm_ffa_init_state values.
+ */
+enum arm_ffa_init_state arm_ffa_init_state(void);
+
+/**
  * arm_ffa_is_init() - Check whether this module initialized successfully.
  *
  * This should only be called once arm_ffa_init() is guaranteed to have
@@ -36,7 +55,9 @@
  *
  * Return: %true in case of success, %false otherwise.
  */
-bool arm_ffa_is_init(void);
+static inline bool arm_ffa_is_init(void) {
+    return arm_ffa_init_state() == ARM_FFA_INIT_SUCCESS;
+}
 
 /**
  * arm_ffa_mem_relinquish() - Relinquish Trusty's access to a memory region.
