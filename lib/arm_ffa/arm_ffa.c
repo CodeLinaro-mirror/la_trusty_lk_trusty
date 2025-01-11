@@ -38,7 +38,7 @@
 #include <sys/types.h>
 #include <trace.h>
 
-static bool arm_ffa_init_is_success = false;
+static enum arm_ffa_init_state ffa_init_state = ARM_FFA_INIT_UNINIT;
 static uint16_t ffa_local_id;
 static size_t ffa_buf_size;
 static void* ffa_tx;
@@ -49,8 +49,8 @@ static bool console_log_is_unsupported;
 
 static mutex_t ffa_rxtx_buffer_lock = MUTEX_INITIAL_VALUE(ffa_rxtx_buffer_lock);
 
-bool arm_ffa_is_init(void) {
-    return arm_ffa_init_is_success;
+enum arm_ffa_init_state arm_ffa_init_state(void) {
+    return ffa_init_state;
 }
 
 static status_t arm_ffa_call_id_get(uint16_t* id) {
@@ -1029,7 +1029,7 @@ static void arm_ffa_init(uint level) {
     res = arm_ffa_setup();
 
     if (res == NO_ERROR) {
-        arm_ffa_init_is_success = true;
+        ffa_init_state = ARM_FFA_INIT_SUCCESS;
 
 #if WITH_SMP
         res = ffa_call_secondary_ep_register();
@@ -1042,6 +1042,7 @@ static void arm_ffa_init(uint level) {
 #endif
     } else {
         TRACEF("Failed to initialize FF-A (err=%d)\n", res);
+        ffa_init_state = ARM_FFA_INIT_FAILED;
     }
 }
 
