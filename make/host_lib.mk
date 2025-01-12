@@ -72,6 +72,7 @@ $(HOST_LIB_ARCHIVE): HOST_LIB_NAME := $(HOST_LIB_NAME)
 $(HOST_LIB_ARCHIVE): $(GENERIC_OBJS)
 	@$(call ECHO,$(HOST_LIB_NAME),aring,$@)
 	@$(MKDIR)
+	$(NOECHO)rm -f $@
 	$(NOECHO)$(AR) crs $@ $^
 	@$(call ECHO_DONE_SILENT,$(HOST_LIB_NAME),aring,$@)
 
