@@ -92,6 +92,12 @@ long smc_intc_get_next_irq(struct smc32_args* args);
 status_t sm_intc_fiq_enter(void);
 enum handler_return sm_intc_enable_interrupts(void);
 
+/*
+ * Ring the doorbell or equivalent interrupt on the primary scheduler
+ * so that it enqueues a NOP for Trusty.
+ */
+void sm_intc_raise_doorbell_irq(void);
+
 /* Get the argument block passed in by the bootloader */
 status_t sm_get_boot_args(void** boot_argsp, size_t* args_sizep);
 
