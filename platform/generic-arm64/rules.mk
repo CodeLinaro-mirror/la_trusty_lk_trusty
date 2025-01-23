@@ -48,6 +48,10 @@ GLOBAL_INCLUDES += \
 ifeq (true,$(call TOBOOL,$(HAFNIUM)))
 MODULE_DEFINES += HAFNIUM=1
 MODULE_DEPS += dev/interrupt/hafnium
+MODULE_INCLUDES += \
+	external/hafnium/inc/vmapi \
+	external/hafnium/src/arch/$(HAFNIUM_ARCH)/inc \
+
 else
 MODULE_DEFINES += GIC_VERSION=$(GIC_VERSION)
 MODULE_DEPS += dev/interrupt/arm_gic
