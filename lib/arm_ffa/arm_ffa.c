@@ -211,7 +211,8 @@ static status_t arm_ffa_call_mem_frag_rx(uint64_t handle,
     /* FRAG_RX is followed by FRAG_TX on successful completion. */
     switch ((uint32_t)smc_ret.r0) {
     case SMC_FC_FFA_MEM_FRAG_TX: {
-        uint64_t handle_out = smc_ret.r1 + ((uint64_t)smc_ret.r2 << 32);
+        uint64_t handle_out =
+                (uint32_t)smc_ret.r1 | ((uint64_t)(uint32_t)smc_ret.r2 << 32);
         if (handle != handle_out) {
             TRACEF("Handle for response doesn't match the request, %" PRId64
                    " != %" PRId64,
@@ -416,7 +417,7 @@ struct smc_ret8 arm_ffa_msg_send_direct_resp(
     uint32_t flags;
 
     DEBUG_ASSERT(direct_req_regs);
-    switch (direct_req_regs->r0) {
+    switch ((uint32_t)direct_req_regs->r0) {
     case SMC_FC_FFA_MSG_SEND_DIRECT_REQ:
         fid = SMC_FC_FFA_MSG_SEND_DIRECT_RESP;
         break;
@@ -430,8 +431,8 @@ struct smc_ret8 arm_ffa_msg_send_direct_resp(
     }
 
     /* Copy and flip the sender from the direct message request */
-    sender_receiver_id =
-            (direct_req_regs->r1 >> 16) | ((uint32_t)ffa_local_id << 16);
+    sender_receiver_id = ((uint32_t)direct_req_regs->r1 >> 16) |
+                         ((uint32_t)ffa_local_id << 16);
     /* Copy the flags as well */
     flags = direct_req_regs->r2;
 
