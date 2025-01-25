@@ -185,6 +185,10 @@ void handle_notify(struct handle* handle) {
     spin_unlock_restore(&handle->slock, state, SPIN_LOCK_FLAG_INTERRUPTS);
 }
 
+bool handle_ref_is_attached(const struct handle_ref* const ref) {
+    return list_in_list(&ref->set_node);
+}
+
 void handle_list_init(struct handle_list* hlist) {
     DEBUG_ASSERT(hlist);
 
