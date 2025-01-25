@@ -33,6 +33,9 @@
 #include <sys/types.h>
 #if ARM64_BOOT_PROTOCOL_X0_DTB
 #include <vsock/vsock.h>
+#if MMIO_GUARD_ENABLED
+#include <lib/libhypervisor/libhypervisor.h>
+#endif
 #endif
 
 #include "debug.h"
@@ -246,6 +249,25 @@ static void platform_after_vm_init(uint level) {
                 GICR_SIZE);
         return;
     }
+
+#if MMIO_GUARD_ENABLED
+    /*
+     * MMIO Guard map GIC addresses. Ignore not supported which implies that
+     * guard is not used.
+     */
+    ret = hypervisor_mmio_map_region(gicc, GICC_SIZE);
+    if (ret != NO_ERROR && ret != ERR_NOT_SUPPORTED) {
+        dprintf(CRITICAL, "failed to mmio guard map gicc. error=%d\n", ret);
+    }
+    ret = hypervisor_mmio_map_region(gicd, GICD_SIZE);
+    if (ret != NO_ERROR && ret != ERR_NOT_SUPPORTED) {
+        dprintf(CRITICAL, "failed to mmio guard map gicd. error=%d\n", ret);
+    }
+    ret = hypervisor_mmio_map_region(gicr, GICR_SIZE);
+    if (ret != NO_ERROR && ret != ERR_NOT_SUPPORTED) {
+        dprintf(CRITICAL, "failed to mmio guard map gicr. error=%d\n", ret);
+    }
+#endif
 #else
 #error "Unknown ARM64_BOOT_PROTOCOL"
 #endif
