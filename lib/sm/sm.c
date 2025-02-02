@@ -244,6 +244,7 @@ err:
 static long sm_ffa_handle_direct_req(long ret, struct smc_ret8* regs) {
     struct smc32_args args;
     uint16_t client_id = (regs->r1 >> 16) & 0xFFFFU;
+    uint cpu = arch_curr_cpu_num();
 
     switch (regs->r3) {
     case TRUSTY_FFA_MSG_RUN_FASTCALL:
@@ -305,6 +306,9 @@ static long sm_ffa_handle_direct_req(long ret, struct smc_ret8* regs) {
             sm_intc_raise_doorbell_irq();
         }
         return ret;
+
+    case TRUSTY_FFA_MSG_IS_IDLE:
+        return get_current_thread() == nsidlethreads[cpu];
 
     default:
         dprintf(CRITICAL,
