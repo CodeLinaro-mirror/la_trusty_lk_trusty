@@ -27,6 +27,10 @@
 #include <lk/reg.h>
 #include <lk/types.h>
 #include <platform/debug.h>
+#if MMIO_GUARD_ENABLED
+#include <err.h>
+#include <lib/libhypervisor/libhypervisor.h>
+#endif
 
 #include "debug.h"
 
@@ -62,6 +66,19 @@ static void map_uart(paddr_t reg_paddr, enum uart_type new_uart_type) {
     if (ret) {
         return;
     }
+
+#if MMIO_GUARD_ENABLED
+    /*
+     * MMIO Guard map UART registers. Ignore not supported which implies that
+     * guard is not used.
+     */
+    ret = hypervisor_mmio_map_region(reg_pbase, PAGE_SIZE);
+    if (ret != NO_ERROR && ret != ERR_NOT_SUPPORTED) {
+        dprintf(CRITICAL, "failed to mmio guard map uart. error=%d\n", ret);
+        return;
+    }
+#endif
+
     uart_type = new_uart_type;
     uart_base = (uint8_t*)page_vaddr + (reg_paddr - reg_pbase);
 }
