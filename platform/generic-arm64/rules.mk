@@ -48,6 +48,9 @@ GLOBAL_INCLUDES += \
 ifeq (true,$(call TOBOOL,$(HAFNIUM)))
 MODULE_DEFINES += HAFNIUM=1
 MODULE_DEPS += dev/interrupt/hafnium
+MODULE_INCLUDES += \
+	external/hafnium/inc/vmapi \
+	external/hafnium/src/arch/aarch64/inc
 else
 MODULE_DEFINES += GIC_VERSION=$(GIC_VERSION)
 MODULE_DEPS += dev/interrupt/arm_gic
@@ -68,7 +71,13 @@ MODULE_INCLUDES += \
 
 MODULE_DEPS += \
 	dev/timer/arm_generic \
+
+# vsock-rust only supports aarch64 (and x86_64)
+ifeq (X0_DTB,$(ARM64_BOOT_PROTOCOL))
+MODULE_DEPS += \
 	dev/virtio/vsock-rust \
+
+endif
 
 GLOBAL_DEFINES += \
 	MEMBASE=$(MEMBASE) \
@@ -95,6 +104,15 @@ MODULE_DEPS += \
 
 ifeq ($(GENERIC_ARM64_DEBUG),FFA)
 MODULE_DEPS += trusty/kernel/lib/arm_ffa
+endif
+
+# MMIO Guard support
+MMIO_GUARD_ENABLED ?= false
+ifeq (true,$(call TOBOOL,$(MMIO_GUARD_ENABLED)))
+MODULE_DEPS += \
+	$(LKROOT)/lib/libhypervisor
+
+MODULE_DEFINES += MMIO_GUARD_ENABLED=1
 endif
 
 include make/module.mk

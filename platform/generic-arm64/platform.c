@@ -31,7 +31,12 @@
 #include <platform/gic.h>
 #include <string.h>
 #include <sys/types.h>
+#if ARM64_BOOT_PROTOCOL_X0_DTB
 #include <vsock/vsock.h>
+#if MMIO_GUARD_ENABLED
+#include <lib/libhypervisor/libhypervisor.h>
+#endif
+#endif
 
 #include "debug.h"
 
@@ -156,6 +161,7 @@ static paddr_t generic_arm64_get_reg_base(int reg) {
 
 #endif
 
+#if ARM64_BOOT_PROTOCOL_X0_DTB
 int static pci_init_fdt(const void* fdt) {
     int fdt_pci_offset =
             fdt_node_offset_by_compatible(fdt, 0, "pci-host-cam-generic");
@@ -174,6 +180,7 @@ int static pci_init_fdt(const void* fdt) {
 
     return pci_init_mmio(pci_paddr, pci_size, 1 << 11);
 }
+#endif /* ARM64_BOOT_PROTOCOL_X0_DTB */
 
 static void platform_after_vm_init(uint level) {
 #ifdef GIC_VERSION
@@ -242,6 +249,25 @@ static void platform_after_vm_init(uint level) {
                 GICR_SIZE);
         return;
     }
+
+#if MMIO_GUARD_ENABLED
+    /*
+     * MMIO Guard map GIC addresses. Ignore not supported which implies that
+     * guard is not used.
+     */
+    ret = hypervisor_mmio_map_region(gicc, GICC_SIZE);
+    if (ret != NO_ERROR && ret != ERR_NOT_SUPPORTED) {
+        dprintf(CRITICAL, "failed to mmio guard map gicc. error=%d\n", ret);
+    }
+    ret = hypervisor_mmio_map_region(gicd, GICD_SIZE);
+    if (ret != NO_ERROR && ret != ERR_NOT_SUPPORTED) {
+        dprintf(CRITICAL, "failed to mmio guard map gicd. error=%d\n", ret);
+    }
+    ret = hypervisor_mmio_map_region(gicr, GICR_SIZE);
+    if (ret != NO_ERROR && ret != ERR_NOT_SUPPORTED) {
+        dprintf(CRITICAL, "failed to mmio guard map gicr. error=%d\n", ret);
+    }
+#endif
 #else
 #error "Unknown ARM64_BOOT_PROTOCOL"
 #endif
