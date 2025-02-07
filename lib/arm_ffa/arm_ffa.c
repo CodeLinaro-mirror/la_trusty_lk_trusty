@@ -38,7 +38,7 @@
 #include <sys/types.h>
 #include <trace.h>
 
-static bool arm_ffa_init_is_success = false;
+static enum arm_ffa_init_state ffa_init_state = ARM_FFA_INIT_UNINIT;
 static uint16_t ffa_local_id;
 static size_t ffa_buf_size;
 static void* ffa_tx;
@@ -49,8 +49,8 @@ static bool console_log_is_unsupported;
 
 static mutex_t ffa_rxtx_buffer_lock = MUTEX_INITIAL_VALUE(ffa_rxtx_buffer_lock);
 
-bool arm_ffa_is_init(void) {
-    return arm_ffa_init_is_success;
+enum arm_ffa_init_state arm_ffa_init_state(void) {
+    return ffa_init_state;
 }
 
 static status_t arm_ffa_call_id_get(uint16_t* id) {
@@ -58,7 +58,7 @@ static status_t arm_ffa_call_id_get(uint16_t* id) {
 
     smc_ret = smc8(SMC_FC_FFA_ID_GET, 0, 0, 0, 0, 0, 0, 0);
 
-    switch (smc_ret.r0) {
+    switch ((uint32_t)smc_ret.r0) {
     case SMC_FC_FFA_SUCCESS:
     case SMC_FC64_FFA_SUCCESS:
         if (smc_ret.r2 & ~0xFFFFUL) {
@@ -69,7 +69,7 @@ static status_t arm_ffa_call_id_get(uint16_t* id) {
         return NO_ERROR;
 
     case SMC_FC_FFA_ERROR:
-        if (smc_ret.r2 == (ulong)FFA_ERROR_NOT_SUPPORTED) {
+        if ((int32_t)smc_ret.r2 == FFA_ERROR_NOT_SUPPORTED) {
             return ERR_NOT_SUPPORTED;
         } else {
             TRACEF("Unexpected FFA_ERROR: %lx\n", smc_ret.r2);
@@ -92,7 +92,7 @@ static status_t arm_ffa_call_version(uint16_t major,
     /* Bit 31 must be cleared. */
     ASSERT(!(version >> 31));
     smc_ret = smc8(SMC_FC_FFA_VERSION, version, 0, 0, 0, 0, 0, 0);
-    if (smc_ret.r0 == (ulong)FFA_ERROR_NOT_SUPPORTED) {
+    if ((int32_t)smc_ret.r0 == FFA_ERROR_NOT_SUPPORTED) {
         return ERR_NOT_SUPPORTED;
     }
     *major_ret = FFA_VERSION_TO_MAJOR(smc_ret.r0);
@@ -122,7 +122,7 @@ static status_t arm_ffa_call_features(ulong id,
                    request_ns_bit ? FFA_FEATURES2_MEM_RETRIEVE_REQ_NS_BIT : 0,
                    0, 0, 0, 0, 0);
 
-    switch (smc_ret.r0) {
+    switch ((uint32_t)smc_ret.r0) {
     case SMC_FC_FFA_SUCCESS:
     case SMC_FC64_FFA_SUCCESS:
         *is_implemented = true;
@@ -135,7 +135,7 @@ static status_t arm_ffa_call_features(ulong id,
         return NO_ERROR;
 
     case SMC_FC_FFA_ERROR:
-        if (smc_ret.r2 == (ulong)FFA_ERROR_NOT_SUPPORTED) {
+        if ((int32_t)smc_ret.r2 == FFA_ERROR_NOT_SUPPORTED) {
             *is_implemented = false;
             return NO_ERROR;
         } else {
@@ -166,8 +166,8 @@ static status_t arm_ffa_call_mem_retrieve_req(uint32_t* total_len,
 
     smc_ret = smc8(SMC_FC_FFA_MEM_RETRIEVE_REQ, len, len, 0, 0, 0, 0, 0);
 
-    long error;
-    switch (smc_ret.r0) {
+    int32_t error;
+    switch ((uint32_t)smc_ret.r0) {
     case SMC_FC_FFA_MEM_RETRIEVE_RESP:
         if (total_len) {
             *total_len = (uint32_t)smc_ret.r1;
@@ -177,7 +177,7 @@ static status_t arm_ffa_call_mem_retrieve_req(uint32_t* total_len,
         }
         return NO_ERROR;
     case SMC_FC_FFA_ERROR:
-        error = (long)smc_ret.r2;
+        error = (int32_t)smc_ret.r2;
         switch (error) {
         case FFA_ERROR_NOT_SUPPORTED:
             return ERR_NOT_SUPPORTED;
@@ -190,7 +190,7 @@ static status_t arm_ffa_call_mem_retrieve_req(uint32_t* total_len,
         case FFA_ERROR_ABORTED:
             return ERR_CANCELLED;
         default:
-            TRACEF("Unknown error: 0x%lx\n", error);
+            TRACEF("Unknown error: 0x%x\n", error);
             return ERR_NOT_VALID;
         }
     default:
@@ -209,7 +209,7 @@ static status_t arm_ffa_call_mem_frag_rx(uint64_t handle,
                    offset, 0, 0, 0, 0);
 
     /* FRAG_RX is followed by FRAG_TX on successful completion. */
-    switch (smc_ret.r0) {
+    switch ((uint32_t)smc_ret.r0) {
     case SMC_FC_FFA_MEM_FRAG_TX: {
         uint64_t handle_out = smc_ret.r1 + ((uint64_t)smc_ret.r2 << 32);
         if (handle != handle_out) {
@@ -222,7 +222,7 @@ static status_t arm_ffa_call_mem_frag_rx(uint64_t handle,
         return NO_ERROR;
     }
     case SMC_FC_FFA_ERROR:
-        switch ((int)smc_ret.r2) {
+        switch ((int32_t)smc_ret.r2) {
         case FFA_ERROR_NOT_SUPPORTED:
             return ERR_NOT_SUPPORTED;
         case FFA_ERROR_INVALID_PARAMETERS:
@@ -230,7 +230,7 @@ static status_t arm_ffa_call_mem_frag_rx(uint64_t handle,
         case FFA_ERROR_ABORTED:
             return ERR_CANCELLED;
         default:
-            TRACEF("Unexpected error %d\n", (int)smc_ret.r2);
+            TRACEF("Unexpected error %d\n", (int32_t)smc_ret.r2);
             return ERR_NOT_VALID;
         }
     default:
@@ -268,13 +268,13 @@ static status_t arm_ffa_call_mem_relinquish(
 
     mutex_release(&ffa_rxtx_buffer_lock);
 
-    switch (smc_ret.r0) {
+    switch ((uint32_t)smc_ret.r0) {
     case SMC_FC_FFA_SUCCESS:
     case SMC_FC64_FFA_SUCCESS:
         return NO_ERROR;
 
     case SMC_FC_FFA_ERROR:
-        switch ((int)smc_ret.r2) {
+        switch ((int32_t)smc_ret.r2) {
         case FFA_ERROR_NOT_SUPPORTED:
             return ERR_NOT_SUPPORTED;
         case FFA_ERROR_INVALID_PARAMETERS:
@@ -311,13 +311,13 @@ static status_t arm_ffa_call_rxtx_map(paddr_t tx_paddr,
     smc_ret = smc8(SMC_FC_FFA_RXTX_MAP, tx_paddr, rx_paddr, page_count, 0, 0, 0,
                    0);
 #endif
-    switch (smc_ret.r0) {
+    switch ((uint32_t)smc_ret.r0) {
     case SMC_FC_FFA_SUCCESS:
     case SMC_FC64_FFA_SUCCESS:
         return NO_ERROR;
 
     case SMC_FC_FFA_ERROR:
-        switch ((int)smc_ret.r2) {
+        switch ((int32_t)smc_ret.r2) {
         case FFA_ERROR_NOT_SUPPORTED:
             return ERR_NOT_SUPPORTED;
         case FFA_ERROR_INVALID_PARAMETERS:
@@ -342,13 +342,13 @@ static status_t arm_ffa_call_rx_release(void) {
     DEBUG_ASSERT(is_mutex_held(&ffa_rxtx_buffer_lock));
 
     smc_ret = smc8(SMC_FC_FFA_RX_RELEASE, 0, 0, 0, 0, 0, 0, 0);
-    switch (smc_ret.r0) {
+    switch ((uint32_t)smc_ret.r0) {
     case SMC_FC_FFA_SUCCESS:
     case SMC_FC64_FFA_SUCCESS:
         return NO_ERROR;
 
     case SMC_FC_FFA_ERROR:
-        switch ((int)smc_ret.r2) {
+        switch ((int32_t)smc_ret.r2) {
         case FFA_ERROR_NOT_SUPPORTED:
             return ERR_NOT_SUPPORTED;
         case FFA_ERROR_DENIED:
@@ -377,7 +377,7 @@ static status_t ffa_call_secondary_ep_register(void) {
         return NO_ERROR;
 
     case SMC_FC_FFA_ERROR:
-        switch ((int)smc_ret.r2) {
+        switch ((int32_t)smc_ret.r2) {
         case FFA_ERROR_NOT_SUPPORTED:
             return ERR_NOT_SUPPORTED;
         case FFA_ERROR_INVALID_PARAMETERS:
@@ -1029,7 +1029,7 @@ static void arm_ffa_init(uint level) {
     res = arm_ffa_setup();
 
     if (res == NO_ERROR) {
-        arm_ffa_init_is_success = true;
+        ffa_init_state = ARM_FFA_INIT_SUCCESS;
 
 #if WITH_SMP
         res = ffa_call_secondary_ep_register();
@@ -1042,6 +1042,7 @@ static void arm_ffa_init(uint level) {
 #endif
     } else {
         TRACEF("Failed to initialize FF-A (err=%d)\n", res);
+        ffa_init_state = ARM_FFA_INIT_FAILED;
     }
 }
 
