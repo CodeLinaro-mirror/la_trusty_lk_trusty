@@ -45,4 +45,25 @@ int dtb_service_add(const void* dtb,
                     const char* dtb_port,
                     struct ktipc_server* server);
 
+/**
+ * dtb_set() - Set the dtb singleton to be provided by dtb_get().
+ * @dtb: Pointer to the base of the dtb in memory.
+ * @size: Size of the buffer pointer to by dtb.
+ *
+ * Return: %NO_ERROR if dtb is a valid device tree. %ERR_NOT_VALID otherwise.
+ */
+int dtb_set(const uint8_t* dtb, size_t size);
+
+/**
+ * dtb_get() - Set the dtb singleton.
+ * @ptr: Output pointer for the dtb.
+ * @size: Output size of the dtb.
+ *
+ * Return: %NO_ERROR in case of success, ptr and size are updated with the
+ * location and size of the dtb.
+ * %ERR_INVALID_ARGS if ptr or size is null
+ * %ERR_NOT_READY if the dtb has not been set. ptr and size are set to zero
+ */
+int dtb_get(const uint8_t** ptr, size_t* size);
+
 __END_CDECLS
