@@ -60,6 +60,8 @@ GENERIC_ASM_OBJS := $(addprefix $(GENERIC_OBJ_DIR)/,$(patsubst %.S,%.S.o,$(GENER
 
 GENERIC_OBJS := $(strip $(GENERIC_C_OBJS) $(GENERIC_CC_OBJS) $(GENERIC_CPP_OBJS) $(GENERIC_ASM_OBJS))
 
+ALLOBJS += $(GENERIC_OBJS)
+
 # Bind inputs.
 $(GENERIC_OBJS): CC := $(GENERIC_CC)
 $(GENERIC_OBJS): FLAGS := $(GENERIC_FLAGS)
@@ -71,25 +73,25 @@ $(GENERIC_OBJS): LOG_NAME := $(GENERIC_LOG_NAME)
 $(GENERIC_C_OBJS): $(GENERIC_OBJ_DIR)/%.c.o: %.c $(GENERIC_SRCDEPS)
 	@$(call ECHO,$(LOG_NAME),building,$@)
 	@$(MKDIR)
-	$(NOECHO)$(CC) $(FLAGS) $(CFLAGS) -c $< -MMD -o $@
+	$(NOECHO)$(CC) $(FLAGS) $(CFLAGS) -c $< -MMD -MP -o $@
 	@$(call ECHO_DONE_SILENT,$(LOG_NAME),building,$@)
 
 $(GENERIC_CC_OBJS): $(GENERIC_OBJ_DIR)/%.cc.o: %.cc $(GENERIC_SRCDEPS)
 	@$(call ECHO,$(LOG_NAME),building,$@)
 	@$(MKDIR)
-	$(NOECHO)$(CC) $(FLAGS) $(CPPFLAGS) -c $< -MMD -o $@
+	$(NOECHO)$(CC) $(FLAGS) $(CPPFLAGS) -c $< -MMD -MP -o $@
 	@$(call ECHO_DONE_SILENT,$(LOG_NAME),building,$@)
 
 $(GENERIC_CPP_OBJS): $(GENERIC_OBJ_DIR)/%.cpp.o: %.cpp $(GENERIC_SRCDEPS)
 	@$(call ECHO,$(LOG_NAME),building,$@)
 	@$(MKDIR)
-	$(NOECHO)$(CC) $(FLAGS) $(CPPFLAGS) -c $< -MMD -o $@
+	$(NOECHO)$(CC) $(FLAGS) $(CPPFLAGS) -c $< -MMD -MP -o $@
 	@$(call ECHO_DONE_SILENT,$(LOG_NAME),building,$@)
 
 $(GENERIC_ASM_OBJS): $(GENERIC_OBJ_DIR)/%.S.o: %.S $(GENERIC_SRCDEPS)
 	@$(call ECHO,$(LOG_NAME),building,$@)
 	@$(MKDIR)
-	$(NOECHO)$(CC) $(FLAGS) $(ASMFLAGS) -c $< -MMD -o $@
+	$(NOECHO)$(CC) $(FLAGS) $(ASMFLAGS) -c $< -MMD -MP -o $@
 	@$(call ECHO_DONE_SILENT,$(LOG_NAME),building,$@)
 
 # Cleanup inputs
