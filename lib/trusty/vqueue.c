@@ -434,6 +434,18 @@ int vqueue_unmap_memid(ext_mem_obj_id_t id,
     return ERR_NOT_FOUND;
 }
 
+void vqueue_unmap_list(struct vqueue_mapped_list* mapped_list) {
+    struct vqueue_mem_obj* obj;
+
+    mutex_acquire(&mapped_list->lock);
+    bst_for_every_entry_delete(&mapped_list->list, obj, struct vqueue_mem_obj,
+                               node) {
+        vmm_free_region(vmm_get_kernel_aspace(), (vaddr_t)obj->iov_base);
+        free(obj);
+    }
+    mutex_release(&mapped_list->lock);
+}
+
 static int _vqueue_add_buf_locked(struct vqueue* vq,
                                   struct vqueue_buf* buf,
                                   uint32_t len) {
