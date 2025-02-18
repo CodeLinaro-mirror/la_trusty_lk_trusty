@@ -51,6 +51,17 @@ typedef void (*trusty_bench_get_param_name_callback_t)(char* buf,
  */
 static trusty_bench_get_param_name_callback_t trusty_bench_get_param_name_cb;
 
+// Forward declaration for the trusty_bench_check_results_callback_t definition
+struct bench_metric_list_node;
+
+/**
+ * typedef trusty_bench_check_results_callback_t - Type of the callback to
+ *                  check if aggregate values are in desired range
+ * @metric_node:    The metric node to be validated
+ */
+typedef bool (*trusty_bench_check_results_callback_t)(
+        struct bench_metric_list_node* metric_node);
+
 /**
  * typedef trusty_bench_get_formatted_value_callback - Type of the callback to
  * customize value printing
