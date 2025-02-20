@@ -1052,10 +1052,7 @@ static status_t arm_ffa_setup(void) {
     }
     if (!is_implemented) {
         TRACEF("FFA_MEM_RETRIEVE_REQ is not implemented\n");
-        return ERR_NOT_SUPPORTED;
-    }
-
-    if (ref_count_num_bits < 64) {
+    } else if (ref_count_num_bits < 64) {
         /*
          * Expect 64 bit reference count. If we don't have it, future calls to
          * SMC_FC_FFA_MEM_RETRIEVE_REQ can fail if we receive the same handle
