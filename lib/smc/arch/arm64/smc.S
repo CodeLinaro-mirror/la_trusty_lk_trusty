@@ -48,3 +48,36 @@ FUNCTION(smc8)
 
 FUNCTION(hvc8)
     smc8_hvc8 hvc
+
+.macro smc18_hvc18, instr
+    push x19, lr
+    mov  x19, x8
+
+    ldp x8,  x9,  [sp, #16]
+    ldp x10, x11, [sp, #32]
+    ldp x12, x13, [sp, #48]
+    ldp x14, x15, [sp, #64]
+    ldp x16, x17, [sp, #80]
+
+    \instr  #0
+
+    stp     x0,  x1,  [x19], #16
+    stp     x2,  x3,  [x19], #16
+    stp     x4,  x5,  [x19], #16
+    stp     x6,  x7,  [x19], #16
+    stp     x8,  x9,  [x19], #16
+    stp     x10, x11, [x19], #16
+    stp     x12, x13, [x19], #16
+    stp     x14, x15, [x19], #16
+    stp     x16, x17, [x19], #16
+
+    pop     x19, lr
+
+    ret
+.endm
+
+FUNCTION(smc18)
+    smc18_hvc18 smc
+
+FUNCTION(hvc18)
+    smc18_hvc18 hvc
