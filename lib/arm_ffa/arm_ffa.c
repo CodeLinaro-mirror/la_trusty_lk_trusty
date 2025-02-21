@@ -67,9 +67,9 @@ enum arm_ffa_init_state arm_ffa_init_state(void) {
  */
 static inline void uuid_to_le64_pair(uuid_t uuid_obj,
                                      uint64_t uuid_lo_hi[static 2]) {
-    uuid_lo_hi[0] = (((uint64_t)htole16(uuid_obj.time_hi_and_version) << 48) |
-                     ((uint64_t)htole16(uuid_obj.time_mid) << 32) |
-                     ((uint64_t)htole32(uuid_obj.time_low)));
+    uuid_lo_hi[0] = (((uint64_t)__bswap16(uuid_obj.time_hi_and_version) << 48) |
+                     ((uint64_t)__bswap16(uuid_obj.time_mid) << 32) |
+                     ((uint64_t)__bswap32(uuid_obj.time_low)));
 
     for (int i = 0; i < 8; i++) {
         uuid_lo_hi[1] |= ((uint64_t)uuid_obj.clock_seq_and_node[i]) << (i * 8);
