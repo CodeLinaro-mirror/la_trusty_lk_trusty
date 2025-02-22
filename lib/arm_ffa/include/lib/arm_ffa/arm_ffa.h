@@ -26,6 +26,7 @@
 #include <arch/ops.h>
 #include <interface/arm_ffa/arm_ffa.h>
 #include <lib/smc/smc.h>
+#include <lib/trusty/uuid.h>
 #include <stdbool.h>
 
 /**
@@ -175,6 +176,22 @@ struct smc_ret8 arm_ffa_msg_send_direct_resp(
         ulong a2,
         ulong a3,
         ulong a4);
+
+/**
+ * arm_ffa_msg_send_direct_req2() - Send a direct message request.
+ *
+ * @uuid: Handler UUID.
+ * @receiver_id: Receiver ID.
+ * @args: Contents of message - x4-x17. Must not be %NULL.
+ * @resp: The registers passed back in response to the direct message iff
+ *        the request was successful. Must not be %NULL.
+ *
+ * Return: 0 on success, LK error code on failure.
+ */
+status_t arm_ffa_msg_send_direct_req2(uuid_t uuid,
+                                      uint16_t receiver_id,
+                                      uint64_t args[static REQ2_OTHER_PARAM_REGS],
+                                      struct smc_ret18* resp);
 
 /**
  * arm_ffa_console_log() - Output a buffer using %FFA_CONSOLE_LOG.
