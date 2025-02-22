@@ -202,3 +202,38 @@ status_t arm_ffa_msg_send_direct_req2(uuid_t uuid,
  * Return: the number of characters successfully printed, or an error code.
  */
 ssize_t arm_ffa_console_log(const char* buf, size_t len);
+
+#if ARCH_ARM64
+/**
+ * arm_ffa_direct_req2_handler_t - Handler function for DIRECT_REQ2 calls
+ *
+ * @sender_id: Sender's endpoint ID
+ * @regs: Contents of message - x4-x17
+ *
+ * Return: 0 on success, LK error code on failure.
+ */
+typedef status_t (*arm_ffa_direct_req2_handler_t)(
+        uint16_t sender_id,
+        uint64_t regs[static REQ2_OTHER_PARAM_REGS]);
+
+/**
+ * arm_ffa_handle_direct_req2() - Handle DIRECT_REQ2 call
+ *
+ * @regs: CPU registers for FFA call
+ *
+ * Return: 0 on success, LK error code on failure.
+ */
+status_t arm_ffa_handle_direct_req2(struct smc_ret18* regs);
+
+/**
+ * arm_ffa_register_direct_req2_handler() - Register DIRECT_REQ2 call handler
+ *
+ * @uuid: UUID of handler to register
+ * @handler: pointer to handler function
+ *
+ * Return: 0 on success, LK error code on failure.
+ */
+status_t arm_ffa_register_direct_req2_handler(
+        uuid_t uuid,
+        arm_ffa_direct_req2_handler_t handler);
+#endif
