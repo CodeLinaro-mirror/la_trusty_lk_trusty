@@ -106,6 +106,8 @@ int vqueue_unmap_memid(ext_mem_obj_id_t id,
                        struct vqueue_mapped_list* mapped_list[],
                        int list_cnt);
 
+void vqueue_unmap_list(struct vqueue_mapped_list* mapped_list);
+
 int vqueue_add_buf(struct vqueue* vq, struct vqueue_buf* buf, uint32_t len);
 
 void vqueue_signal_avail(struct vqueue* vq);
