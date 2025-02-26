@@ -1096,6 +1096,10 @@ static status_t tipc_dev_reset(struct tipc_dev* dev) {
     vqueue_destroy(&dev->vqs[TIPC_VQ_RX]);
     vqueue_destroy(&dev->vqs[TIPC_VQ_TX]);
 
+    /* destroy iovs left over from reuse_mapping */
+    vqueue_unmap_list(&dev->receive_mapped);
+    vqueue_unmap_list(&dev->send_mapped);
+
     /* enter reset state */
     dev->vd.state = VDEV_STATE_RESET;
 
