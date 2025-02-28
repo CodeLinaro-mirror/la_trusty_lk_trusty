@@ -40,7 +40,7 @@ struct smc_ret8 {
     ulong r7;
 };
 
-#define REQ2_OTHER_PARAM_REGS 14
+#define ARM_FFA_MSG_EXTENDED_ARGS_COUNT 14
 
 struct smc_ret18 {
     ulong r0;
@@ -64,7 +64,7 @@ struct smc_ret18 {
             ulong r16;
             ulong r17;
         };
-        ulong req2_params[REQ2_OTHER_PARAM_REGS];
+        ulong req2_params[ARM_FFA_MSG_EXTENDED_ARGS_COUNT];
     };
 };
 
