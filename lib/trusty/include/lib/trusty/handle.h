@@ -180,6 +180,11 @@ static inline void* handle_get_cookie(struct handle* handle) {
     return handle->cookie;
 }
 
+/**
+ * Safe to call no matter the state `ref` is in, as long as it was initialized.
+ */
+bool handle_ref_is_attached(const struct handle_ref* ref);
+
 void handle_list_init(struct handle_list* hlist);
 void handle_list_add(struct handle_list* hlist, struct handle* handle);
 void handle_list_del(struct handle_list* hlist, struct handle* handle);
