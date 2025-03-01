@@ -88,6 +88,30 @@ struct smc_ret8 hvc8(ulong r0,
                      ulong r6,
                      ulong r7);
 
+/*
+ * same as smc8 but returns 18 registers with x8 and above set to zero on entry
+ */
+struct smc_ret18 smc8_ret18(ulong r0,
+                            ulong r1,
+                            ulong r2,
+                            ulong r3,
+                            ulong r4,
+                            ulong r5,
+                            ulong r6,
+                            ulong r7);
+
+/*
+ * same as hvc8 but returns 18 registers with x8 and above set to zero on entry
+ */
+struct smc_ret18 hvc8_ret18(ulong r0,
+                            ulong r1,
+                            ulong r2,
+                            ulong r3,
+                            ulong r4,
+                            ulong r5,
+                            ulong r6,
+                            ulong r7);
+
 struct smc_ret18 smc18(ulong r0,
                        ulong r1,
                        ulong r2,
