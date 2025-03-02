@@ -174,3 +174,29 @@ int dtb_service_add(const void* dtb,
 
     return NO_ERROR;
 }
+
+static const uint8_t* s_dtb;
+
+int dtb_set(const uint8_t* dtb, size_t size) {
+    assert(s_dtb == NULL);
+    if (fdt_check_full(dtb, size)) {
+        return ERR_NOT_VALID;
+    }
+    s_dtb = dtb;
+    return NO_ERROR;
+}
+
+int dtb_get(const uint8_t** ptr, size_t* size) {
+    if (!ptr || !size) {
+        return ERR_INVALID_ARGS;
+    }
+    if (s_dtb) {
+        *ptr = s_dtb;
+        *size = fdt_totalsize(s_dtb);
+        return NO_ERROR;
+    } else {
+        *ptr = NULL;
+        *size = 0;
+        return ERR_NOT_READY;
+    }
+}
