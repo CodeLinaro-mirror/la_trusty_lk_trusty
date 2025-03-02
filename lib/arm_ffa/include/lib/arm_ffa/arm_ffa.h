@@ -188,10 +188,11 @@ struct smc_ret8 arm_ffa_msg_send_direct_resp(
  *
  * Return: 0 on success, LK error code on failure.
  */
-status_t arm_ffa_msg_send_direct_req2(uuid_t uuid,
-                                      uint16_t receiver_id,
-                                      uint64_t args[static REQ2_OTHER_PARAM_REGS],
-                                      struct smc_ret18* resp);
+status_t arm_ffa_msg_send_direct_req2(
+        uuid_t uuid,
+        uint16_t receiver_id,
+        uint64_t args[static ARM_FFA_MSG_EXTENDED_ARGS_COUNT],
+        struct smc_ret18* resp);
 
 /**
  * arm_ffa_console_log() - Output a buffer using %FFA_CONSOLE_LOG.
@@ -214,7 +215,7 @@ ssize_t arm_ffa_console_log(const char* buf, size_t len);
  */
 typedef status_t (*arm_ffa_direct_req2_handler_t)(
         uint16_t sender_id,
-        uint64_t regs[static REQ2_OTHER_PARAM_REGS]);
+        uint64_t regs[static ARM_FFA_MSG_EXTENDED_ARGS_COUNT]);
 
 /**
  * arm_ffa_handle_direct_req2() - Handle DIRECT_REQ2 call
