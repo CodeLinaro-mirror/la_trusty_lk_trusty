@@ -23,6 +23,7 @@
 
 #pragma once
 
+#include <shared/lk/compiler.h>
 #include <sys/types.h>
 
 /* Unknown SMC (defined by ARM DEN 0028A(0.9.0) */
@@ -38,6 +39,36 @@ struct smc_ret8 {
     ulong r6;
     ulong r7;
 };
+
+#define REQ2_OTHER_PARAM_REGS 14
+
+struct smc_ret18 {
+    ulong r0;
+    ulong r1;
+    ulong r2;
+    ulong r3;
+    union {
+        struct {
+            ulong r4;
+            ulong r5;
+            ulong r6;
+            ulong r7;
+            ulong r8;
+            ulong r9;
+            ulong r10;
+            ulong r11;
+            ulong r12;
+            ulong r13;
+            ulong r14;
+            ulong r15;
+            ulong r16;
+            ulong r17;
+        };
+        ulong req2_params[REQ2_OTHER_PARAM_REGS];
+    };
+};
+
+STATIC_ASSERT(sizeof(struct smc_ret18) == sizeof(ulong) * 18);
 
 struct smc_ret8 smc8(ulong r0,
                      ulong r1,
@@ -56,3 +87,41 @@ struct smc_ret8 hvc8(ulong r0,
                      ulong r5,
                      ulong r6,
                      ulong r7);
+
+struct smc_ret18 smc18(ulong r0,
+                       ulong r1,
+                       ulong r2,
+                       ulong r3,
+                       ulong r4,
+                       ulong r5,
+                       ulong r6,
+                       ulong r7,
+                       ulong r8,
+                       ulong r9,
+                       ulong r10,
+                       ulong r11,
+                       ulong r12,
+                       ulong r13,
+                       ulong r14,
+                       ulong r15,
+                       ulong r16,
+                       ulong r17);
+
+struct smc_ret18 hvc18(ulong r0,
+                       ulong r1,
+                       ulong r2,
+                       ulong r3,
+                       ulong r4,
+                       ulong r5,
+                       ulong r6,
+                       ulong r7,
+                       ulong r8,
+                       ulong r9,
+                       ulong r10,
+                       ulong r11,
+                       ulong r12,
+                       ulong r13,
+                       ulong r14,
+                       ulong r15,
+                       ulong r16,
+                       ulong r17);
