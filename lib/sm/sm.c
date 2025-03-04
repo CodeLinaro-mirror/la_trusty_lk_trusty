@@ -241,7 +241,7 @@ err:
 }
 
 #if LIB_SM_WITH_FFA_LOOP
-static long sm_ffa_handle_direct_req(long ret, struct smc_ret8* regs) {
+static long sm_ffa_handle_direct_req(long ret, struct smc_ret18* regs) {
     struct smc32_args args;
     uint16_t client_id = (regs->r1 >> 16) & 0xFFFFU;
     uint cpu = arch_curr_cpu_num();
@@ -319,7 +319,7 @@ static long sm_ffa_handle_direct_req(long ret, struct smc_ret8* regs) {
 }
 
 static void sm_ffa_loop(long ret, struct smc32_args* args) {
-    struct smc_ret8 regs = {0};
+    struct smc_ret18 regs = {0};
     enum arm_ffa_init_state ffa_init_state = arm_ffa_init_state();
 
     if (atomic_load(&platform_halted)) {
