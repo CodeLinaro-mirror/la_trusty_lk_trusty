@@ -552,6 +552,29 @@ struct smc_ret18 arm_ffa_msg_send_direct_resp(
     __UNREACHABLE;
 }
 
+struct smc_ret18 arm_ffa_msg_send_direct_resp2(
+        const struct smc_ret18* direct_req_regs,
+        uint64_t args[static ARM_FFA_MSG_EXTENDED_ARGS_COUNT]) {
+    uint32_t sender_receiver_id;
+
+    DEBUG_ASSERT(direct_req_regs);
+    DEBUG_ASSERT(args);
+    if ((uint32_t)direct_req_regs->r0 != SMC_FC64_FFA_MSG_SEND_DIRECT_REQ2) {
+        dprintf(CRITICAL, "Invalid direct request function id %x\n",
+                (uint32_t)direct_req_regs->r0);
+        return arm_ffa_call_error(FFA_ERROR_INVALID_PARAMETERS);
+    }
+
+    /* Copy and flip the sender from the direct message request */
+    sender_receiver_id =
+            (direct_req_regs->r1 >> 16) | ((uint32_t)ffa_local_id << 16);
+
+    return smc18(SMC_FC64_FFA_MSG_SEND_DIRECT_RESP2, sender_receiver_id, 0, 0,
+                 args[0], args[1], args[2], args[3], args[4], args[5], args[6],
+                 args[7], args[8], args[9], args[10], args[11], args[12],
+                 args[13]);
+}
+
 #if ARCH_ARM64
 status_t arm_ffa_msg_send_direct_req2(
         uuid_t uuid,
