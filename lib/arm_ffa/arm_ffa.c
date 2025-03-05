@@ -509,39 +509,26 @@ static status_t ffa_call_secondary_ep_register(void) {
 }
 #endif /* WITH_SMP */
 
-struct smc_ret8 arm_ffa_call_error(enum ffa_error err) {
+struct smc_ret18 arm_ffa_call_error(enum ffa_error err) {
     long target = 0; /* Target must be zero (MBZ) at secure FF-A instances */
-    return smc8(SMC_FC_FFA_ERROR, target, (ulong)err, 0, 0, 0, 0, 0);
+    return smc8_ret18(SMC_FC_FFA_ERROR, target, (ulong)err, 0, 0, 0, 0, 0);
 }
 
-struct smc_ret8 arm_ffa_call_msg_wait(void) {
-    return smc8(SMC_FC_FFA_MSG_WAIT, 0, 0, 0, 0, 0, 0, 0);
+struct smc_ret18 arm_ffa_call_msg_wait(void) {
+    return smc8_ret18(SMC_FC_FFA_MSG_WAIT, 0, 0, 0, 0, 0, 0, 0);
 }
 
-struct smc_ret8 arm_ffa_msg_send_direct_resp(
-        const struct smc_ret8* direct_req_regs,
+struct smc_ret18 arm_ffa_msg_send_direct_resp(
+        const struct smc_ret18* direct_req_regs,
         ulong a0,
         ulong a1,
         ulong a2,
         ulong a3,
         ulong a4) {
-    ulong fid;
     uint32_t sender_receiver_id;
     uint32_t flags;
 
     DEBUG_ASSERT(direct_req_regs);
-    switch ((uint32_t)direct_req_regs->r0) {
-    case SMC_FC_FFA_MSG_SEND_DIRECT_REQ:
-        fid = SMC_FC_FFA_MSG_SEND_DIRECT_RESP;
-        break;
-    case SMC_FC64_FFA_MSG_SEND_DIRECT_REQ:
-        fid = SMC_FC64_FFA_MSG_SEND_DIRECT_RESP;
-        break;
-    default:
-        dprintf(CRITICAL, "Invalid direct request function id %lx\n",
-                direct_req_regs->r0);
-        return arm_ffa_call_error(FFA_ERROR_INVALID_PARAMETERS);
-    }
 
     /* Copy and flip the sender from the direct message request */
     sender_receiver_id = ((uint32_t)direct_req_regs->r1 >> 16) |
@@ -549,14 +536,50 @@ struct smc_ret8 arm_ffa_msg_send_direct_resp(
     /* Copy the flags as well */
     flags = direct_req_regs->r2;
 
-    return smc8(fid, sender_receiver_id, flags, a0, a1, a2, a3, a4);
+    switch ((uint32_t)direct_req_regs->r0) {
+    case SMC_FC_FFA_MSG_SEND_DIRECT_REQ:
+        return smc8_ret18(SMC_FC_FFA_MSG_SEND_DIRECT_RESP, sender_receiver_id,
+                          flags, a0, a1, a2, a3, a4);
+    case SMC_FC64_FFA_MSG_SEND_DIRECT_REQ:
+        return smc8_ret18(SMC_FC64_FFA_MSG_SEND_DIRECT_RESP, sender_receiver_id,
+                          flags, a0, a1, a2, a3, a4);
+    default:
+        dprintf(CRITICAL, "Invalid direct request function id %lx\n",
+                direct_req_regs->r0);
+        return arm_ffa_call_error(FFA_ERROR_INVALID_PARAMETERS);
+    }
+
+    __UNREACHABLE;
+}
+
+struct smc_ret18 arm_ffa_msg_send_direct_resp2(
+        const struct smc_ret18* direct_req_regs,
+        uint64_t args[static ARM_FFA_MSG_EXTENDED_ARGS_COUNT]) {
+    uint32_t sender_receiver_id;
+
+    DEBUG_ASSERT(direct_req_regs);
+    DEBUG_ASSERT(args);
+    if ((uint32_t)direct_req_regs->r0 != SMC_FC64_FFA_MSG_SEND_DIRECT_REQ2) {
+        dprintf(CRITICAL, "Invalid direct request function id %x\n",
+                (uint32_t)direct_req_regs->r0);
+        return arm_ffa_call_error(FFA_ERROR_INVALID_PARAMETERS);
+    }
+
+    /* Copy and flip the sender from the direct message request */
+    sender_receiver_id =
+            (direct_req_regs->r1 >> 16) | ((uint32_t)ffa_local_id << 16);
+
+    return smc18(SMC_FC64_FFA_MSG_SEND_DIRECT_RESP2, sender_receiver_id, 0, 0,
+                 args[0], args[1], args[2], args[3], args[4], args[5], args[6],
+                 args[7], args[8], args[9], args[10], args[11], args[12],
+                 args[13]);
 }
 
 #if ARCH_ARM64
 status_t arm_ffa_msg_send_direct_req2(
         uuid_t uuid,
         uint16_t receiver_id,
-        uint64_t args[static REQ2_OTHER_PARAM_REGS],
+        uint64_t args[static ARM_FFA_MSG_EXTENDED_ARGS_COUNT],
         struct smc_ret18* resp) {
     struct smc_ret18 smc_ret;
     uint64_t uuid_lo_hi[2];
