@@ -114,6 +114,16 @@ static int smptest_thread_func(void* arg) {
     return 0;
 }
 
+TEST(smptest, check_cpu_active) {
+    uint active_cpu_count = 0;
+    for (uint i = 0; i < SMP_MAX_CPUS; i++) {
+        if (mp_is_cpu_active(i)) {
+            active_cpu_count++;
+        }
+    }
+    EXPECT_GE(active_cpu_count, SMPTEST_MIN_CPU_COUNT);
+}
+
 TEST(smptest, run) {
     bool wait_for_cpus = false;
 
