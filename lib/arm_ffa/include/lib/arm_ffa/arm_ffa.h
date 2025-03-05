@@ -147,14 +147,14 @@ status_t arm_ffa_rx_release(void);
  *
  * Return: the values of the CPU registers on return to Trusty.
  */
-struct smc_ret8 arm_ffa_call_error(enum ffa_error err);
+struct smc_ret18 arm_ffa_call_error(enum ffa_error err);
 
 /**
  * arm_ffa_call_msg_wait() - Invoke FFA_MSG_WAIT.
  *
  * Return: the values of the CPU registers on return to Trusty.
  */
-struct smc_ret8 arm_ffa_call_msg_wait(void);
+struct smc_ret18 arm_ffa_call_msg_wait(void);
 
 /**
  * arm_ffa_msg_send_direct_resp() - Send a direct message response.
@@ -169,8 +169,8 @@ struct smc_ret8 arm_ffa_call_msg_wait(void);
  *
  * Return: the values of the CPU registers on return to Trusty.
  */
-struct smc_ret8 arm_ffa_msg_send_direct_resp(
-        const struct smc_ret8* direct_req_regs,
+struct smc_ret18 arm_ffa_msg_send_direct_resp(
+        const struct smc_ret18* direct_req_regs,
         ulong a0,
         ulong a1,
         ulong a2,
@@ -182,7 +182,7 @@ struct smc_ret8 arm_ffa_msg_send_direct_resp(
  *
  * @uuid: Handler UUID.
  * @receiver_id: Receiver ID.
- * @args: Contents of message - x4-x17. Must not be %NULL.
+ * @args: Contents of message request - x4-x17. Must not be %NULL.
  * @resp: The registers passed back in response to the direct message iff
  *        the request was successful. Must not be %NULL.
  *
@@ -193,6 +193,19 @@ status_t arm_ffa_msg_send_direct_req2(
         uint16_t receiver_id,
         uint64_t args[static ARM_FFA_MSG_EXTENDED_ARGS_COUNT],
         struct smc_ret18* resp);
+
+/**
+ * arm_ffa_msg_send_direct_resp2() - Send a direct message response.
+ *
+ * @direct_req_regs: The registers passed back in response to the direct message
+ *        iff the request was successful. Must not be %NULL.
+ * @args: Contents of message response - x4-x17. Must not be %NULL.
+ *
+ * Return: the values of the CPU registers on return to Trusty.
+ */
+struct smc_ret18 arm_ffa_msg_send_direct_resp2(
+        const struct smc_ret18* direct_req_regs,
+        uint64_t args[static ARM_FFA_MSG_EXTENDED_ARGS_COUNT]);
 
 /**
  * arm_ffa_console_log() - Output a buffer using %FFA_CONSOLE_LOG.
