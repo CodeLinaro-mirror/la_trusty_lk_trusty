@@ -24,7 +24,7 @@
 #pragma once
 
 #if GENERIC_ARM64_DEBUG_UART
-void generic_arm64_setup_uart(void* fdt);
+void generic_arm64_setup_uart(const void* fdt);
 #else
-static inline void generic_arm64_setup_uart(void* fdt) {}
+static inline void generic_arm64_setup_uart(const void* fdt) {}
 #endif

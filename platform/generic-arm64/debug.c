@@ -87,7 +87,7 @@ static void map_uart(paddr_t reg_paddr, enum uart_type new_uart_type) {
     uart_base = (uint8_t*)page_vaddr + (reg_paddr - reg_pbase);
 }
 
-void generic_arm64_setup_uart(void* fdt) {
+void generic_arm64_setup_uart(const void* fdt) {
     enum uart_type uart_type;
     int fdt_chosen_offset = fdt_path_offset(fdt, "/chosen");
     int fdt_stdout_path_len;
