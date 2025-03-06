@@ -133,6 +133,30 @@ status_t arm_ffa_mem_retrieve_start(uint16_t sender_id,
 status_t arm_ffa_mem_retrieve_next_frag(
         uint64_t handle,
         struct arm_ffa_mem_frag_info* frag_info);
+
+/**
+ * arm_ffa_mem_share_kernel_buffer() - Share kernel buffer over FFA.
+ *
+ * @receiver_id:    Id of the memory receiver.
+ * @buffer:         The start of the buffer. The address must be aligned to
+ *                  FFA_PAGE_SIZE.
+ * @num_ffa_pages:  Number of pages in the buffer. This uses FFA_PAGE_SIZE which
+ *                  may differ from Trusty's page size.
+ * @arch_mmu_flags: MMU flags used when allocating the buffer. Buffers must have
+ *                  the NO_EXECUTE bit.
+ * @handle:         [out] The handle identifying the memory region in the
+ *                  transaction.
+ *
+ * Grabs and releases the RXTX buffer lock.
+ *
+ * Return: 0 on success, LK error code on failure.
+ */
+status_t arm_ffa_mem_share_kernel_buffer(uint16_t receiver_id,
+                                         paddr_t buffer,
+                                         size_t num_ffa_pages,
+                                         uint arch_mmu_flags,
+                                         uint64_t* handle);
+
 /**
  * arm_ffa_rx_release() - Relinquish ownership of the RX buffer.
  *
