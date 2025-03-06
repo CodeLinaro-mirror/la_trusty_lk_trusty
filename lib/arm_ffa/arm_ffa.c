@@ -1186,8 +1186,13 @@ static status_t arm_ffa_setup(void) {
     }
 
     ffa_version = FFA_VERSION(ver_major_ret, ver_minor_ret);
-    LTRACEF("Negotiated FF-A version %" PRIu16 ".%" PRIu16 "\n", ver_major_ret,
-            ver_minor_ret);
+    if (ffa_version > FFA_CURRENT_VERSION) {
+        /* The SPMC supports a newer version, downgrade us */
+        ffa_version = FFA_CURRENT_VERSION;
+    }
+    LTRACEF("Negotiated FF-A version %" PRIu16 ".%" PRIu16 "\n",
+            FFA_VERSION_TO_MAJOR(ffa_version),
+            FFA_VERSION_TO_MINOR(ffa_version));
 
     res = arm_ffa_call_id_get(&ffa_local_id);
     if (res != NO_ERROR) {
