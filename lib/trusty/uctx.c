@@ -732,6 +732,7 @@ static int _hset_del_item(struct handle* hset,
             free(ref);
         }
     }
+    ASSERT(del_cnt <= 1);
     return del_cnt ? NO_ERROR : ERR_NOT_FOUND;
 }
 
@@ -751,6 +752,7 @@ static int _hset_mod_item(struct handle* hset,
             handle_set_update_ref(ref, emask, cookie);
         }
     }
+    ASSERT(mod_cnt <= 1);
     return mod_cnt ? NO_ERROR : ERR_NOT_FOUND;
 }
 
