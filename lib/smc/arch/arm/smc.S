@@ -61,3 +61,10 @@ FUNCTION(smc8)
 
 FUNCTION(hvc8)
     smc8_hvc8 hvc
+
+FUNCTION(arm_smccc_invoke8)
+#if ARM_SMCCC_CONDUIT_IS_HVC
+    smc8_hvc8 hvc
+#else
+    smc8_hvc8 smc
+#endif
