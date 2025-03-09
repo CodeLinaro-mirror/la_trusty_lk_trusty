@@ -10,6 +10,11 @@ MODULE_DEPS += \
 MODULE_SRCS += \
 	$(LOCAL_DIR)/smptest.c \
 
+SMPTEST_MIN_CPU_COUNT ?= 4
+
+MODULE_DEFINES += \
+	SMPTEST_MIN_CPU_COUNT=$(SMPTEST_MIN_CPU_COUNT) \
+
 include make/module.mk
 
 endif
