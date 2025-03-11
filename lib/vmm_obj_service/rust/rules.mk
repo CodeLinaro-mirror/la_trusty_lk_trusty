@@ -9,6 +9,7 @@ MODULE_SRCS += \
 
 MODULE_LIBRARY_DEPS += \
 	$(call FIND_CRATE,log) \
+	$(call FIND_CRATE,zerocopy) \
 	packages/modules/Virtualization/libs/libfdt \
 	trusty/user/base/lib/trusty-std \
 
