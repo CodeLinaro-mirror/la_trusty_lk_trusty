@@ -26,6 +26,7 @@
 #include <lib/extmem/extmem.h>
 #include <lib/sm/smcall.h>
 #include <lk/list.h>
+#include <lk/reflist.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <sys/types.h>
@@ -190,5 +191,34 @@ status_t sm_vm_notifier_register(struct sm_vm_notifier* notif);
  * is not already running, it will not be called.
  */
 status_t sm_vm_notifier_unregister(struct sm_vm_notifier* notif);
+
+struct sm_vm;
+
+/**
+ * sm_vm_add_ref() - Add a reference to a VM.
+ * @client_id: Id of the referenced VM.
+ * @ref:       Pointer to uninitialized &struct obj_ref object.
+ *             Must not be %NULL.
+ * @out_vm:    Output pointer to receive a pointer to the VM object.
+ *
+ * Return:
+ * * %0 in case of success
+ * * %ERR_INVALID_ARGS if @ref or @out_vm are invalid.
+ * * %ERR_NOT_FOUND if the VM does not exist
+ */
+status_t sm_vm_add_ref(ext_mem_obj_id_t client_id,
+                       struct obj_ref* ref,
+                       struct sm_vm** out_vm);
+
+/**
+ * sm_vm_del_ref() - Delete a reference to a VM.
+ * @vm:  Pointer to referenced VM object.
+ * @ref: Pointer to valid &struct obj_ref object.
+ *
+ * Return:
+ * * %0 in case of success
+ * * %ERR_INVALID_ARGS if @vm or @ref are invalid
+ */
+status_t sm_vm_del_ref(struct sm_vm* vm, struct obj_ref* ref);
 
 #endif /* __SM_H */

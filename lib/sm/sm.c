@@ -85,6 +85,8 @@ struct sm_vm {
     enum sm_vm_state state;
     ext_mem_obj_id_t client_id;
     struct list_node notifiers;
+    struct obj refobj;
+    struct obj_ref self_ref;
 };
 
 /*
@@ -116,6 +118,7 @@ static struct sm_vm sm_vm_compat0 = {
         .state = SM_VM_STATE_FRESH,
         .client_id = 0,
         .notifiers = LIST_INITIAL_VALUE(sm_vm_compat0.notifiers),
+        .self_ref = OBJ_REF_INITIAL_VALUE(sm_vm_compat0.self_ref),
 };
 #else
 static bool sm_use_ffa = false;
@@ -401,6 +404,7 @@ static void sm_vm_add_compat0_locked(void) {
 
     DEBUG_ASSERT(sm_vm_compat0.state == SM_VM_STATE_FRESH ||
                  sm_vm_compat0.state == SM_VM_STATE_READY_TO_FREE);
+    obj_init(&sm_vm_compat0.refobj, &sm_vm_compat0.self_ref);
     if (!bst_insert(&sm_vm_tree, &sm_vm_compat0.node, sm_vm_compare)) {
         panic("failed to insert compatibility VM 0\n");
     }
@@ -488,6 +492,68 @@ err_notif_not_in_list:
 err_no_vm:
     spin_unlock_irqrestore(&sm_vm_lock, state);
     return ret;
+}
+
+status_t sm_vm_add_ref(ext_mem_obj_id_t client_id,
+                       struct obj_ref* ref,
+                       struct sm_vm** out_vm) {
+    spin_lock_saved_state_t state;
+    struct sm_vm* vm;
+
+    if (!ref) {
+        return ERR_INVALID_ARGS;
+    }
+    if (obj_ref_active(ref)) {
+        return ERR_INVALID_ARGS;
+    }
+    if (!out_vm) {
+        return ERR_INVALID_ARGS;
+    }
+
+    spin_lock_irqsave(&sm_vm_lock, state);
+    sm_vm_add_compat0_locked();
+
+    vm = bst_search_key_type(&sm_vm_tree, &client_id, sm_vm_compare_key,
+                             struct sm_vm, node);
+    if (!vm) {
+        spin_unlock_irqrestore(&sm_vm_lock, state);
+        return ERR_NOT_FOUND;
+    }
+
+    obj_add_ref(&vm->refobj, ref);
+    *out_vm = vm;
+    spin_unlock_irqrestore(&sm_vm_lock, state);
+
+    return NO_ERROR;
+}
+
+status_t sm_vm_del_ref(struct sm_vm* vm, struct obj_ref* ref) {
+    spin_lock_saved_state_t state;
+
+    if (!vm) {
+        return ERR_INVALID_ARGS;
+    }
+    if (!ref) {
+        return ERR_INVALID_ARGS;
+    }
+    if (!obj_ref_active(ref)) {
+        return ERR_INVALID_ARGS;
+    }
+
+    spin_lock_irqsave(&sm_vm_lock, state);
+    obj_del_ref(&vm->refobj, ref, NULL);
+
+    if (obj_has_only_ref(&vm->refobj, &vm->self_ref) &&
+        vm->state == SM_VM_STATE_DESTROY_NOTIFYING) {
+        /*
+         * This is the last reference to the VM and it is getting destroyed,
+         * so wake up the notifier thread so it updates the state
+         */
+        event_signal(&sm_vm_event, false);
+    }
+    spin_unlock_irqrestore(&sm_vm_lock, state);
+
+    return NO_ERROR;
 }
 
 static long sm_ffa_handle_framework_msg(struct smc_ret18* regs) {
@@ -652,6 +718,7 @@ static int __NO_RETURN sm_vm_notifier_loop(void* arg) {
             vm->state = SM_VM_STATE_FRESH;
             vm->client_id = vm_id;
             list_initialize(&vm->notifiers);
+            obj_init(&vm->refobj, &vm->self_ref);
 
             spin_lock_irqsave(&sm_vm_lock, state);
             sm_vm_to_create = -1;
@@ -675,6 +742,7 @@ static int __NO_RETURN sm_vm_notifier_loop(void* arg) {
 
             LTRACEF_LEVEL(2, "Freeing VM %" PRIu64 "\n", vm->client_id);
             DEBUG_ASSERT(vm->state == SM_VM_STATE_READY_TO_FREE);
+            obj_del_ref(&vm->refobj, &vm->self_ref, NULL);
             free(vm);
         }
 
@@ -691,8 +759,13 @@ static int __NO_RETURN sm_vm_notifier_loop(void* arg) {
                         break;
                     }
 
+                    if (!obj_has_only_ref(&vm->refobj, &vm->self_ref)) {
+                        /* There are active references to this VM */
+                        continue;
+                    }
+
                     /*
-                     * No more notifiers, we can mark the VM
+                     * No more notifiers or references, we can mark the VM
                      * as "destroy-notified" and move on to the next one.
                      *
                      * This is thread-safe because only the current thread
