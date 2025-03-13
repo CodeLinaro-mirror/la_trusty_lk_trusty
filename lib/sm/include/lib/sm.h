@@ -25,9 +25,11 @@
 
 #include <lib/extmem/extmem.h>
 #include <lib/sm/smcall.h>
+#include <lk/list.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <sys/types.h>
+#include <uapi/err.h>
 
 #define PRIxNS_ADDR PRIx64
 
@@ -110,5 +112,83 @@ status_t sm_register_entity(uint entity_nr, struct smc32_entity* entity);
 status_t sm_decode_ns_memory_attr(struct ns_page_info* pinf,
                                   ns_addr_t* ppa,
                                   uint* pmmu);
+
+/**
+ * struct sm_vm_notifier - VM notifier to call on VM events.
+ * @node:           List node in notifiers list.
+ * @client_id:      VM identifier.
+ * @destroy:        Destruction event callback.
+ *
+ * The &struct sm_vm_notifier object must exist at least until both the
+ * @destroy callback is called or sm_vm_notifier_unregister() has returned.
+ * If sm_vm_notifier_unregister() has returned, the callback will not be called
+ * and it is safe to free the object.
+ *
+ * If the client intends to call sm_vm_notifier_unregister() at any point
+ * after the callback returns, it should keep the notifier object alive
+ * until after the last call to sm_vm_notifier_unregister().
+ * Note that all such invocations will just return %ERR_NOT_FOUND.
+ */
+struct sm_vm_notifier {
+    struct list_node node;
+    ext_mem_obj_id_t client_id;
+    status_t (*destroy)(struct sm_vm_notifier*);
+};
+
+/**
+ * sm_vm_notifier_init() - Initialize a notifier.
+ * @notif: Pointer to notifier
+ * @client_id: VM identifier to set in notifier.
+ * @destroy: Destruction callback.
+ */
+static inline status_t sm_vm_notifier_init(
+        struct sm_vm_notifier* notif,
+        ext_mem_obj_id_t client_id,
+        status_t (*destroy)(struct sm_vm_notifier*)) {
+    if (!notif) {
+        return ERR_INVALID_ARGS;
+    }
+    if (!destroy) {
+        return ERR_INVALID_ARGS;
+    }
+
+    list_clear_node(&notif->node);
+    notif->client_id = client_id;
+    notif->destroy = destroy;
+
+    return NO_ERROR;
+}
+
+/**
+ * sm_vm_notifier_register() - Register a notifier for VM events.
+ * @notif: Pointer to notifier.
+ *
+ * Return:
+ * * %0 in case of success
+ * * %ERR_INVALID_ARGS if @notif is invalid
+ * * %ERR_NOT_FOUND if the VM has not been created
+ * * %ERR_BAD_STATE if the VM is already present and in an invalid state
+ *
+ * The contents of @notif should be initialized using
+ * sm_vm_notifier_init().
+ *
+ * The function does not take ownership of @notif.
+ */
+status_t sm_vm_notifier_register(struct sm_vm_notifier* notif);
+
+/**
+ * sm_vm_notifier_unregister() - Unregister a notifier for VM events.
+ * @notif: Pointer to notifier.
+ *
+ * Return:
+ * * %0 in case of success
+ * * %ERR_INVALID_ARGS if @notif is invalid
+ * * %ERR_NOT_FOUND if the notifier has not been previously registered
+ *
+ * The function will block until the destruction callback finishes
+ * if it is already running on another thread. If the destruction callback
+ * is not already running, it will not be called.
+ */
+status_t sm_vm_notifier_unregister(struct sm_vm_notifier* notif);
 
 #endif /* __SM_H */
