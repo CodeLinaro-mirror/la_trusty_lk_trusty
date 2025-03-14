@@ -178,7 +178,8 @@ TEST(smptest, run) {
              * (up to 1 sec, then think they got stuck).
              */
             for (int i = 0; i < 10; i++) {
-                if (smpt->unblock_count != j || smpt->done_count != j) {
+                if (smpt->started &&
+                    (smpt->unblock_count != j || smpt->done_count != j)) {
                     thread_sleep(100);
                 }
             }
