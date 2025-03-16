@@ -106,7 +106,7 @@ static inline size_t ext_mem_obj_page_runs_size(size_t page_run_count) {
  * @id:             Unique id used by ext_mem_insert and ext_mem_lookup.
  * @tag:            Extra metadata used by some systems. Set to 0 if unused.
  * @ops:            Pointer to &struct vmm_obj_ops. @ops->check_flags can point
- *                  directly to ext_mem_obj_check_flags. @ops->get_page can
+ *                  directly to ext_mem_obj_check_flags. @ops->get_page must
  *                  point directly to ext_mem_obj_get_page. @ops->destroy must
  *                  point to a function supplied by the caller.
  * @arch_mmu_flags: Memory type and required permission flags.
@@ -247,3 +247,12 @@ status_t ext_mem_get_vmm_obj(ext_mem_client_id_t client_id,
                              size_t size,
                              struct vmm_obj** objp,
                              struct obj_ref* obj_ref);
+
+/**
+ * ext_mem_get_obj_size - Get a shared memory object's size.
+ * @vmm_obj:        Pointer to the external memory object. This must be part of
+ *                  an ext_mem_obj, not an arbitrary vmm_obj.
+ *
+ * Return: The size of the external memory object.
+ */
+size_t ext_mem_get_obj_size(struct vmm_obj* vmm_obj);

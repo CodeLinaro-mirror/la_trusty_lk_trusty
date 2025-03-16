@@ -31,6 +31,7 @@
 #define LOCAL_TRACE 0
 
 static struct ext_mem_obj* ext_mem_obj_from_vmm_obj(struct vmm_obj* vmm_obj) {
+    DEBUG_ASSERT(vmm_obj->ops->get_page == ext_mem_obj_get_page);
     return containerof(vmm_obj, struct ext_mem_obj, vmm_obj);
 }
 
@@ -196,4 +197,19 @@ status_t ext_mem_map_obj_id(vmm_aspace_t* aspace,
     LTRACEF("mapped 0x%" PRIx64 ":0x%" PRIx64 " at %p\n", client_id, mem_obj_id,
             *ptr);
     return err;
+}
+
+size_t ext_mem_get_obj_size(struct vmm_obj* vmm_obj) {
+    struct ext_mem_obj* ext_obj = NULL;
+    size_t size = 0;
+    size_t index;
+
+    DEBUG_ASSERT(vmm_obj);
+
+    ext_obj = ext_mem_obj_from_vmm_obj(vmm_obj);
+    for (index = 0; index < ext_obj->page_run_count; index++) {
+        size += ext_obj->page_runs[index].size;
+    }
+
+    return size;
 }
