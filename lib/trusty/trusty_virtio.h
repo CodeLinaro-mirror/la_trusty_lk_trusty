@@ -85,7 +85,8 @@ status_t virtio_start(ext_mem_client_id_t client_id,
 status_t virtio_stop(ext_mem_client_id_t client_id,
                      ext_mem_obj_id_t descr_id,
                      ns_size_t sz,
-                     uint mmu_flags);
+                     uint mmu_flags,
+                     bool unregister_vm_notifier);
 
 /*
  *  Reset virtio device with specified device id
