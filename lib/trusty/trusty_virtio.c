@@ -36,6 +36,7 @@
 #include <kernel/spinlock.h>
 #include <kernel/vm.h>
 #include <lib/binary_search_tree.h>
+#include <lib/sm.h>
 #include <lk/init.h>
 #include <lk/reflist.h>
 
@@ -80,6 +81,7 @@ struct trusty_virtio_bus {
      * bus may be freed.
      */
     event_t free_bus_event;
+    struct sm_vm_notifier vm_notifier;
 };
 
 static spin_lock_t virtio_buses_tree_lock = SPIN_LOCK_INITIAL_VALUE;
@@ -225,7 +227,8 @@ static struct trusty_virtio_bus* get_client_bus(ext_mem_client_id_t client_id,
  * the bus held by the caller.
  */
 static void remove_client_bus(struct trusty_virtio_bus* vb,
-                              struct obj_ref* ref) {
+                              struct obj_ref* ref,
+                              bool unregister_vm_notifier) {
     DEBUG_ASSERT(vb);
     DEBUG_ASSERT(ref);
 
@@ -255,6 +258,14 @@ static void remove_client_bus(struct trusty_virtio_bus* vb,
     if (bus_in_tree) {
         /* Blocks until the last reference to the bus is dropped */
         event_wait(&vb->free_bus_event);
+        if (unregister_vm_notifier) {
+            /*
+             * We have to unregister the VM notifier if called from
+             * anywhere other than the destruction callback,
+             * but only if it has been registered successfully.
+             */
+            sm_vm_notifier_unregister(&vb->vm_notifier);
+        }
         /*
          * Only the first call to remove_client_bus will find the bus in the
          * tree and end up freeing the bus
@@ -377,6 +388,10 @@ static void finalize_vdev_registry(struct trusty_virtio_bus* vb) {
     }
 }
 
+static status_t virtio_vm_destroy(struct sm_vm_notifier* notif) {
+    return virtio_stop(notif->client_id, 0, 0, 0, false);
+}
+
 /*
  * Retrieve device description to be shared with NS side
  */
@@ -399,6 +414,17 @@ ssize_t virtio_get_description(ext_mem_client_id_t client_id,
     } else if (ret != NO_ERROR) {
         LTRACEF("Could not create virtio bus for client %" PRId64 "\n",
                 client_id);
+        return ret;
+    }
+
+    ret = sm_vm_notifier_init(&vb->vm_notifier, client_id, virtio_vm_destroy);
+    if (!ret) {
+        ret = sm_vm_notifier_register(&vb->vm_notifier);
+    }
+    if (ret) {
+        LTRACEF("Could not register VM event notifier for client %" PRId64 "\n",
+                client_id);
+        remove_client_bus(vb, &tmp_ref, false);
         return ret;
     }
 
@@ -460,7 +486,7 @@ ssize_t virtio_get_description(ext_mem_client_id_t client_id,
 err_failed_map:
 err_buffer:
 err_failed_on_create:
-    remove_client_bus(vb, &tmp_ref);
+    remove_client_bus(vb, &tmp_ref, true);
     return ret;
 }
 
@@ -556,7 +582,8 @@ err_invalid_args:
 status_t virtio_stop(ext_mem_client_id_t client_id,
                      ext_mem_obj_id_t descr_id,
                      ns_size_t descr_sz,
-                     uint descr_mmu_flags) {
+                     uint descr_mmu_flags,
+                     bool unregister_vm_notifier) {
     status_t ret;
     int oldstate;
     struct vdev* vd;
@@ -592,13 +619,13 @@ status_t virtio_stop(ext_mem_client_id_t client_id,
     }
 
     vb->state = VIRTIO_BUS_STATE_IDLE;
-    remove_client_bus(vb, &tmp_ref);
+    remove_client_bus(vb, &tmp_ref, unregister_vm_notifier);
 
     return NO_ERROR;
 
 err_bad_state:
     /* Remove the bus even if it was not in the active state */
-    remove_client_bus(vb, &tmp_ref);
+    remove_client_bus(vb, &tmp_ref, unregister_vm_notifier);
     return ret;
 
 err_invalid_args:
