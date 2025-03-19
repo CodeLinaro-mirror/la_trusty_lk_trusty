@@ -25,6 +25,7 @@
 #define LOCAL_TRACE 0
 
 #include <assert.h>
+#include <endian.h>
 #include <err.h>
 #include <interface/arm_ffa/arm_ffa.h>
 #include <inttypes.h>
@@ -32,6 +33,7 @@
 #include <kernel/vm.h>
 #include <lib/arm_ffa/arm_ffa.h>
 #include <lib/smc/smc.h>
+#include <lib/trusty/uuid.h>
 #include <lk/init.h>
 #include <lk/macros.h>
 #include <string.h>
@@ -52,6 +54,25 @@ static mutex_t ffa_rxtx_buffer_lock = MUTEX_INITIAL_VALUE(ffa_rxtx_buffer_lock);
 
 enum arm_ffa_init_state arm_ffa_init_state(void) {
     return ffa_init_state;
+}
+
+/**
+ * uuid_to_le64_pair() - convert uuid_t to (lo, hi)-pair per FFA spec.
+ *
+ * @uuid_lo_hi: Must be an array large enough to store a pair of 64-bit values.
+ *      These output elements are little-endian encoded. Upon function return,
+ *      uuid_lo_hi[0] contains what the FFA spec labels "Lo" - bytes [0-7], and
+ *      uuid_lo_hi[1] contains what the FFA spec labels "Hi" - bytes [8-15].
+ */
+static inline void uuid_to_le64_pair(uuid_t uuid_obj,
+                                     uint64_t uuid_lo_hi[static 2]) {
+    uuid_lo_hi[0] = (((uint64_t)htole16(uuid_obj.time_hi_and_version) << 48) |
+                     ((uint64_t)htole16(uuid_obj.time_mid) << 32) |
+                     ((uint64_t)htole32(uuid_obj.time_low)));
+
+    for (int i = 0; i < 8; i++) {
+        uuid_lo_hi[1] |= ((uint64_t)uuid_obj.clock_seq_and_node[i]) << (i * 8);
+    }
 }
 
 static status_t arm_ffa_call_id_get(uint16_t* id) {
@@ -1031,10 +1052,7 @@ static status_t arm_ffa_setup(void) {
     }
     if (!is_implemented) {
         TRACEF("FFA_MEM_RETRIEVE_REQ is not implemented\n");
-        return ERR_NOT_SUPPORTED;
-    }
-
-    if (ref_count_num_bits < 64) {
+    } else if (ref_count_num_bits < 64) {
         /*
          * Expect 64 bit reference count. If we don't have it, future calls to
          * SMC_FC_FFA_MEM_RETRIEVE_REQ can fail if we receive the same handle

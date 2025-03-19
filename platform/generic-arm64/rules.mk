@@ -73,11 +73,8 @@ MODULE_DEPS += \
 	dev/timer/arm_generic \
 
 # vsock-rust only supports aarch64 (and x86_64)
-ifeq (X0_DTB,$(ARM64_BOOT_PROTOCOL))
 MODULE_DEPS += \
 	dev/virtio/vsock-rust \
-
-endif
 
 GLOBAL_DEFINES += \
 	MEMBASE=$(MEMBASE) \
