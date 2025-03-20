@@ -71,6 +71,9 @@ static atomic_bool platform_halted;
 #if LIB_SM_WITH_FFA_LOOP
 static bool sm_use_ffa = true;
 static atomic_bool sm_ffa_valid_call;
+#else
+static bool sm_use_ffa = false;
+#endif
 
 enum sm_vm_state {
     SM_VM_STATE_FRESH,
@@ -120,9 +123,6 @@ static struct sm_vm sm_vm_compat0 = {
         .notifiers = LIST_INITIAL_VALUE(sm_vm_compat0.notifiers),
         .self_ref = OBJ_REF_INITIAL_VALUE(sm_vm_compat0.self_ref),
 };
-#else
-static bool sm_use_ffa = false;
-#endif
 
 static event_t nsirqevent[SMP_MAX_CPUS];
 static thread_t* nsirqthreads[SMP_MAX_CPUS];
@@ -367,6 +367,7 @@ static long sm_ffa_handle_direct_req(long ret, struct smc_ret18* regs) {
         return SM_ERR_NOT_SUPPORTED;
     }
 }
+#endif
 
 static int sm_vm_compare_key(const struct bst_node* a, const void* b) {
     const struct sm_vm* vm = containerof(a, struct sm_vm, node);
@@ -556,6 +557,7 @@ status_t sm_vm_del_ref(struct sm_vm* vm, struct obj_ref* ref) {
     return NO_ERROR;
 }
 
+#if LIB_SM_WITH_FFA_LOOP
 static long sm_ffa_handle_framework_msg(struct smc_ret18* regs) {
     uint32_t msg = regs->r2 & FFA_FRAMEWORK_MSG_MASK;
     ext_mem_obj_id_t client_id = regs->r5 & 0xffffU;
@@ -668,6 +670,7 @@ static long sm_ffa_handle_framework_msg(struct smc_ret18* regs) {
         return FFA_ERROR_NOT_SUPPORTED;
     }
 }
+#endif
 
 static int __NO_RETURN sm_vm_notifier_loop(void* arg) {
     spin_lock_saved_state_t state;
@@ -804,6 +807,7 @@ static int __NO_RETURN sm_vm_notifier_loop(void* arg) {
     }
 }
 
+#if LIB_SM_WITH_FFA_LOOP
 static void sm_ffa_loop(long ret, struct smc32_args* args) {
     struct smc_ret18 regs = {0};
     uint64_t extended_args[ARM_FFA_MSG_EXTENDED_ARGS_COUNT];
@@ -1207,7 +1211,6 @@ static void sm_init(uint level) {
     thread_set_real_time(stdcallthread);
     thread_resume(stdcallthread);
 
-#if LIB_SM_WITH_FFA_LOOP
     sm_vm_notifier_thread =
             thread_create("sm-vm-notifier", sm_vm_notifier_loop, NULL,
                           HIGH_PRIORITY, DEFAULT_STACK_SIZE);
@@ -1215,7 +1218,6 @@ static void sm_init(uint level) {
         panic("failed to create sm-vm-notifier thread!\n");
     }
     thread_resume(sm_vm_notifier_thread);
-#endif
 }
 
 LK_INIT_HOOK(libsm, sm_init, LK_INIT_LEVEL_PLATFORM - 1);
