@@ -31,17 +31,32 @@ MODULE_SRCS += \
 MODULE_ADD_IMPLICIT_DEPS := false
 
 MODULE_DEPS := \
+	external/lk/lib/rust_support \
 	trusty/kernel/lib/extmem \
+	trusty/kernel/lib/sm \
 	trusty/user/base/lib/liballoc-rust \
 	trusty/user/base/lib/libcompiler_builtins-rust \
 	trusty/user/base/lib/libcore-rust \
 	trusty/user/base/lib/trusty-std \
 
 MODULE_BINDGEN_ALLOW_FUNCTIONS := \
-	ext_mem_map_obj_id \
+	ext_mem_get_obj_size \
+	ext_mem_get_vmm_obj \
+	ext_mem_obj_set_match_tag \
+
+MODULE_BINDGEN_ALLOW_TYPES := \
+	ext_mem_client_id_t \
+	ext_mem_obj_id_t \
 
 MODULE_BINDGEN_SRC_HEADER := $(LOCAL_DIR)/bindings.h
 
 MODULE_RUST_USE_CLIPPY := true
+
+# When bindgen runs on this module it will attempt to create bindings for these types. rust_support
+# provides these types so we blocklist them in this call to bindgen and use those instead so they
+# can be used interchangeably with any other modules that use these types
+MODULE_BINDGEN_BLOCK_TYPES := \
+	obj_ref \
+	vmm_obj \
 
 include make/library.mk
