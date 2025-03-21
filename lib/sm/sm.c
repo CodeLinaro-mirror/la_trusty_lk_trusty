@@ -497,9 +497,9 @@ err_no_vm:
     return ret;
 }
 
-status_t sm_vm_add_ref(ext_mem_obj_id_t client_id,
-                       struct obj_ref* ref,
-                       struct sm_vm** out_vm) {
+status_t sm_vm_get(ext_mem_obj_id_t client_id,
+                   struct obj_ref* ref,
+                   struct sm_vm** out_vm) {
     spin_lock_saved_state_t state;
     struct sm_vm* vm;
 
@@ -530,18 +530,24 @@ status_t sm_vm_add_ref(ext_mem_obj_id_t client_id,
     return NO_ERROR;
 }
 
-status_t sm_vm_del_ref(struct sm_vm* vm, struct obj_ref* ref) {
+void sm_vm_add_ref(struct sm_vm* vm, struct obj_ref* ref) {
     spin_lock_saved_state_t state;
 
-    if (!vm) {
-        return ERR_INVALID_ARGS;
-    }
-    if (!ref) {
-        return ERR_INVALID_ARGS;
-    }
-    if (!obj_ref_active(ref)) {
-        return ERR_INVALID_ARGS;
-    }
+    DEBUG_ASSERT(vm);
+    DEBUG_ASSERT(ref);
+    DEBUG_ASSERT(!obj_ref_active(ref));
+
+    spin_lock_irqsave(&sm_vm_lock, state);
+    obj_add_ref(&vm->refobj, ref);
+    spin_unlock_irqrestore(&sm_vm_lock, state);
+}
+
+void sm_vm_del_ref(struct sm_vm* vm, struct obj_ref* ref) {
+    spin_lock_saved_state_t state;
+
+    DEBUG_ASSERT(vm);
+    DEBUG_ASSERT(ref);
+    DEBUG_ASSERT(obj_ref_active(ref));
 
     spin_lock_irqsave(&sm_vm_lock, state);
     obj_del_ref(&vm->refobj, ref, NULL);
@@ -555,8 +561,12 @@ status_t sm_vm_del_ref(struct sm_vm* vm, struct obj_ref* ref) {
         event_signal(&sm_vm_event, false);
     }
     spin_unlock_irqrestore(&sm_vm_lock, state);
+}
 
-    return NO_ERROR;
+ext_mem_client_id_t sm_vm_get_id(struct sm_vm* vm) {
+    DEBUG_ASSERT(vm);
+
+    return vm->client_id;
 }
 
 #if LIB_SM_WITH_FFA_LOOP
