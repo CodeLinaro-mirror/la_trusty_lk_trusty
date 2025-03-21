@@ -904,6 +904,10 @@ static inline bool HasFailure(void) {
     return !_test_context.all_ok;
 }
 
+static inline bool HasFatalFailure(void) {
+    return _test_context.hard_fail;
+}
+
 /**
  * INSTANTIATE_TEST_SUITE_P - Instantiate parameters for a test suite
  * @inst_name:          Name for instantiation of parameters. Should not contain
