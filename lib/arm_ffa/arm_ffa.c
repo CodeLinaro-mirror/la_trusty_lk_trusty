@@ -1302,6 +1302,38 @@ status_t arm_ffa_mem_share_kernel_buffer(uint16_t receiver_id,
     return res;
 }
 
+status_t arm_ffa_mem_reclaim(uint64_t handle) {
+    struct smc_ret8 smc_ret;
+    uint32_t handle_lo = (uint32_t)handle;
+    uint32_t handle_hi = (uint32_t)(handle >> 32);
+    uint32_t flags = 0;
+
+    smc_ret = smc8(SMC_FC_FFA_MEM_RECLAIM, handle_lo, handle_hi, flags, 0, 0, 0,
+                   0);
+
+    switch ((uint32_t)smc_ret.r0) {
+    case SMC_FC_FFA_SUCCESS:
+        return NO_ERROR;
+    case SMC_FC_FFA_ERROR:
+        switch ((int32_t)smc_ret.r2) {
+        case FFA_ERROR_INVALID_PARAMETERS:
+            return ERR_INVALID_ARGS;
+        case FFA_ERROR_NO_MEMORY:
+            return ERR_NO_MEMORY;
+        case FFA_ERROR_DENIED:
+            return ERR_BAD_STATE;
+        case FFA_ERROR_ABORTED:
+            return ERR_CANCELLED;
+        default:
+            TRACEF("Unexpected FFA_ERROR: %lx\n", smc_ret.r2);
+            return ERR_NOT_VALID;
+        }
+    default:
+        TRACEF("Unexpected FFA SMC: %lx\n", smc_ret.r0);
+        return ERR_NOT_VALID;
+    }
+}
+
 status_t arm_ffa_rx_release(void) {
     status_t res;
     ASSERT(is_mutex_held(&ffa_rxtx_buffer_lock));

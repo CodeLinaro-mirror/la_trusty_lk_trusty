@@ -158,6 +158,17 @@ status_t arm_ffa_mem_share_kernel_buffer(uint16_t receiver_id,
                                          uint64_t* handle);
 
 /**
+ * arm_ffa_mem_reclaim() - Reclaim memory shared over FFA.
+ *
+ * @handle: The handle identifying the previously shared memory region. This
+ *          must have been the result of a call to
+ *          arm_ffa_mem_share_kernel_buffer().
+ *
+ * Return: 0 on success, LK error code on failure.
+ */
+status_t arm_ffa_mem_reclaim(uint64_t handle);
+
+/**
  * arm_ffa_rx_release() - Relinquish ownership of the RX buffer.
  *
  * Return: 0 on success, LK error code on failure.
