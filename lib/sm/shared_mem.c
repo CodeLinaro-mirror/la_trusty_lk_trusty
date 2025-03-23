@@ -41,7 +41,8 @@
 #define LOCAL_TRACE 0
 
 struct sm_mem_obj {
-    uint16_t sender_id;
+    struct sm_vm* vm;
+    struct obj_ref vm_ref;
     struct ext_mem_obj ext_mem_obj;
 };
 
@@ -124,12 +125,15 @@ static void sm_mem_obj_destroy(struct vmm_obj* vmm_obj) {
             containerof(vmm_obj, struct sm_mem_obj, ext_mem_obj.vmm_obj);
 
     DEBUG_ASSERT(obj);
+    DEBUG_ASSERT(obj->vm);
 
     ret = arm_ffa_mem_relinquish(obj->ext_mem_obj.id);
     if (ret != NO_ERROR) {
         TRACEF("Failed to relinquish the shared memory (%d)\n", ret);
     }
 
+    /* Release the VM reference */
+    sm_vm_del_ref(obj->vm, &obj->vm_ref);
     free(obj);
 }
 
@@ -141,7 +145,7 @@ static struct vmm_obj_ops sm_mem_obj_ops = {
 
 /**
  * sm_mem_alloc_obj - Allocate and initialize memory object.
- * @sender_id:      FF-A vm id of sender.
+ * @vm:             Pointer to VM object of sender.
  * @mem_id:         Id of object.
  * @tag:            Tag of the object
  * @page_run_count: Number of page runs to allocate for object.
@@ -150,7 +154,7 @@ static struct vmm_obj_ops sm_mem_obj_ops = {
  *
  * Return: Pointer to &struct sm_mem_obj, or %NULL if allocation fails.
  */
-static struct sm_mem_obj* sm_mem_alloc_obj(uint16_t sender_id,
+static struct sm_mem_obj* sm_mem_alloc_obj(struct sm_vm* vm,
                                            ext_mem_obj_id_t mem_id,
                                            uint64_t tag,
                                            size_t page_run_count,
@@ -163,13 +167,16 @@ static struct sm_mem_obj* sm_mem_alloc_obj(uint16_t sender_id,
     }
     ext_mem_obj_initialize(&obj->ext_mem_obj, obj_ref, mem_id, tag,
                            &sm_mem_obj_ops, arch_mmu_flags, page_run_count);
-    obj->sender_id = sender_id;
+
+    obj->vm = vm;
+    obj_ref_init(&obj->vm_ref);
+    sm_vm_add_ref(vm, &obj->vm_ref);
 
     return obj;
 }
 
 /* sm_mem_get_vmm_obj - Looks up a shared memory object using FF-A.
- * @client_id:      Id of external entity where the memory originated.
+ * @vm:             Pointer to VM object of sender.
  * @mem_obj_id:     Id of shared memory object to lookup and return.
  * @tag:            Tag of the memory.
  * @size:           Size hint for object. Caller expects an object at least this
@@ -179,22 +186,25 @@ static struct sm_mem_obj* sm_mem_alloc_obj(uint16_t sender_id,
  *
  * Return: 0 on success. ERR_NOT_FOUND if @id does not exist.
  */
-static status_t sm_mem_get_vmm_obj(ext_mem_client_id_t client_id,
+static status_t sm_mem_get_vmm_obj(struct sm_vm* vm,
                                    ext_mem_obj_id_t mem_obj_id,
                                    uint64_t tag,
                                    size_t size,
                                    struct vmm_obj** objp,
                                    struct obj_ref* obj_ref) {
     int ret;
+    ext_mem_client_id_t client_id;
     struct arm_ffa_mem_frag_info frag_info;
     uint32_t address_range_count;
     uint arch_mmu_flags;
     struct sm_mem_obj* obj;
     struct obj_ref tmp_obj_ref = OBJ_REF_INITIAL_VALUE(tmp_obj_ref);
 
+    DEBUG_ASSERT(vm);
     DEBUG_ASSERT(objp);
     DEBUG_ASSERT(obj_ref);
 
+    client_id = sm_vm_get_id(vm);
     if ((client_id & 0xffff) != client_id) {
         TRACEF("Invalid client ID\n");
         return ERR_INVALID_ARGS;
@@ -208,7 +218,7 @@ static status_t sm_mem_get_vmm_obj(ext_mem_client_id_t client_id,
         TRACEF("Failed to get FF-A memory buffer, err=%d\n", ret);
         goto err_mem_get_access;
     }
-    obj = sm_mem_alloc_obj(client_id, mem_obj_id, tag, address_range_count,
+    obj = sm_mem_alloc_obj(vm, mem_obj_id, tag, address_range_count,
                            arch_mmu_flags, &tmp_obj_ref);
     if (!obj) {
         TRACEF("Failed to allocate a shared memory object\n");
@@ -253,6 +263,38 @@ err_mem_get_access:
     return ret;
 }
 
+/**
+ * ext_mem_get_vm_vmm_obj - Lookup or create shared memory object for a VM.
+ * @vm:         VM where the memory originated.
+ * @mem_obj_id: Id of shared memory object to lookup and return.
+ * @tag:        Value to identify the transaction.
+ * @size:       Size hint for object.
+ * @objp:       Pointer to return object in.
+ * @obj_ref:    Reference to *@objp.
+ *
+ * Call SPM/Hypervisor to retrieve memory region or extract address and
+ * attributes from id for old clients.
+ */
+status_t ext_mem_get_vm_vmm_obj(struct sm_vm* vm,
+                                ext_mem_obj_id_t mem_obj_id,
+                                uint64_t tag,
+                                size_t size,
+                                struct vmm_obj** objp,
+                                struct obj_ref* obj_ref) {
+    ext_mem_client_id_t client_id = sm_vm_get_id(vm);
+
+    if (sm_get_api_version() >= TRUSTY_API_VERSION_MEM_OBJ) {
+        return sm_mem_get_vmm_obj(vm, mem_obj_id, tag, size, objp, obj_ref);
+    } else if (!client_id && !tag) {
+        /* If client is not running under a hypervisor allow using
+           old api. */
+        return sm_mem_compat_get_vmm_obj(client_id, mem_obj_id, size, objp,
+                                         obj_ref);
+    } else {
+        return ERR_NOT_SUPPORTED;
+    }
+}
+
 /*
  * ext_mem_get_vmm_obj - Lookup or create shared memory object.
  * @client_id:  Id of external entity where the memory originated.
@@ -271,17 +313,24 @@ status_t ext_mem_get_vmm_obj(ext_mem_client_id_t client_id,
                              size_t size,
                              struct vmm_obj** objp,
                              struct obj_ref* obj_ref) {
-    if (sm_get_api_version() >= TRUSTY_API_VERSION_MEM_OBJ) {
-        return sm_mem_get_vmm_obj(client_id, mem_obj_id, tag, size, objp,
-                                  obj_ref);
-    } else if (!client_id && !tag) {
-        /* If client is not running under a hypervisor allow using
-           old api. */
-        return sm_mem_compat_get_vmm_obj(client_id, mem_obj_id, size, objp,
-                                         obj_ref);
-    } else {
-        return ERR_NOT_SUPPORTED;
+    struct sm_vm* vm = NULL;
+    struct obj_ref vm_ref = OBJ_REF_INITIAL_VALUE(vm_ref);
+    status_t ret;
+
+    /*
+     * Get the VM for the given client ID.
+     * This should work even for the compatibility path because
+     * we have a default compatibility VM that the callee should return here.
+     */
+    ret = sm_vm_get(client_id, &vm_ref, &vm);
+    if (ret != NO_ERROR) {
+        TRACEF("Failed to get VM %" PRIu64 " reference (%d)\n", client_id, ret);
+        return ret;
     }
+
+    ret = ext_mem_get_vm_vmm_obj(vm, mem_obj_id, tag, size, objp, obj_ref);
+    sm_vm_del_ref(vm, &vm_ref);
+    return ret;
 }
 
 /**
