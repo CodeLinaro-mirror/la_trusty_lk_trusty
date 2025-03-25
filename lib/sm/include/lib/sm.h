@@ -195,7 +195,7 @@ status_t sm_vm_notifier_unregister(struct sm_vm_notifier* notif);
 struct sm_vm;
 
 /**
- * sm_vm_add_ref() - Add a reference to a VM.
+ * sm_vm_get() - Get a &struct sm_vm for a given client id.
  * @client_id: Id of the referenced VM.
  * @ref:       Pointer to uninitialized &struct obj_ref object.
  *             Must not be %NULL.
@@ -206,19 +206,31 @@ struct sm_vm;
  * * %ERR_INVALID_ARGS if @ref or @out_vm are invalid.
  * * %ERR_NOT_FOUND if the VM does not exist
  */
-status_t sm_vm_add_ref(ext_mem_obj_id_t client_id,
-                       struct obj_ref* ref,
-                       struct sm_vm** out_vm);
+status_t sm_vm_get(ext_mem_obj_id_t client_id,
+                   struct obj_ref* ref,
+                   struct sm_vm** out_vm);
+
+/**
+ * sm_vm_add_ref() - Add a reference to a VM.
+ * @vm:  Pointer to referenced VM object. Must not be %NULL.
+ * @ref: Pointer to uninitialized &struct obj_ref object.
+ *       Must not be %NULL.
+ */
+void sm_vm_add_ref(struct sm_vm* vm, struct obj_ref* ref);
 
 /**
  * sm_vm_del_ref() - Delete a reference to a VM.
- * @vm:  Pointer to referenced VM object.
- * @ref: Pointer to valid &struct obj_ref object.
- *
- * Return:
- * * %0 in case of success
- * * %ERR_INVALID_ARGS if @vm or @ref are invalid
+ * @vm:  Pointer to referenced VM object. Must not be %NULL.
+ * @ref: Pointer to valid &struct obj_ref object. Must not be %NULL.
  */
-status_t sm_vm_del_ref(struct sm_vm* vm, struct obj_ref* ref);
+void sm_vm_del_ref(struct sm_vm* vm, struct obj_ref* ref);
+
+/**
+ * sm_vm_get_id() - Get the client ID of a VM.
+ * @vm: Pointer to VM object. Must not be %NULL.
+ *
+ * Return: the VM ID.
+ */
+ext_mem_client_id_t sm_vm_get_id(struct sm_vm* vm);
 
 #endif /* __SM_H */

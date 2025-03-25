@@ -30,6 +30,7 @@
 
 struct vmm_obj;
 struct obj_ref;
+struct sm_vm;
 struct vmm_aspace;
 
 /**
@@ -226,6 +227,27 @@ status_t ext_mem_map_obj_id(struct vmm_aspace* aspace,
                             uint8_t align_log2,
                             uint vmm_flags,
                             uint arch_mmu_flags);
+
+/**
+ * ext_mem_get_vm_vmm_obj - Lookup shared memory object for a specific VM.
+ * @vm:             VM where the memory originated.
+ * @mem_obj_id:     Id of shared memory object to lookup and return.
+ * @tag:            Tag of the memory. If a non-FF-A object, use 0.
+ * @size:           Size hint for object. Caller expects an object at least this
+ *                  big.
+ * @objp:           Pointer to return object in.
+ * @obj_ref:        Reference to *@objp.
+ *
+ * Not provided by ext_mem.
+ *
+ * Return: 0 on success. ERR_NOT_FOUND if @id does not exist.
+ */
+status_t ext_mem_get_vm_vmm_obj(struct sm_vm* vm,
+                                ext_mem_obj_id_t mem_obj_id,
+                                uint64_t tag,
+                                size_t size,
+                                struct vmm_obj** objp,
+                                struct obj_ref* obj_ref);
 
 /**
  * ext_mem_get_vmm_obj - Lookup shared memory object.
