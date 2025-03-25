@@ -713,7 +713,8 @@ static int _hset_add_item(struct handle* hset,
 
 static int _hset_del_item(struct handle* hset,
                           struct htbl_entry* item,
-                          struct uevent* uevent) {
+                          struct uevent* uevent,
+                          bool check_cookie) {
     uint del_cnt = 0;
     struct handle_ref* ref;
     struct handle_ref* tmp;
@@ -724,7 +725,17 @@ static int _hset_del_item(struct handle* hset,
             del_cnt++;
             LTRACEF("%p: %p\n", ref->parent, ref->handle);
             if (uevent) {
-                uevent->cookie = (user_addr_t)(uintptr_t)ref->cookie;
+                // If `check_cookie` is set, verify that it matches
+                // the stored cookie.
+                if (check_cookie &&
+                    (user_addr_t)(uintptr_t)ref->cookie != uevent->cookie) {
+                    return ERR_NOT_FOUND;
+                }
+                // Check if we're in `HSET_DEL_GET_COOKIE`.
+                if (!check_cookie) {
+                    // Write the stored cookie back to userspace.
+                    uevent->cookie = (user_addr_t)(uintptr_t)ref->cookie;
+                }
             }
             list_delete(&ref->uctx_node);
             handle_set_detach_ref(ref);
@@ -782,12 +793,17 @@ static int _hset_ctrl_locked(handle_id_t hset_id,
 
     case HSET_DEL:
         ret = _hset_del_item(ctx->htbl[hset_idx].handle, &ctx->htbl[h_idx],
-                             NULL);
+                             NULL, /* check_cookie */ false);
         break;
 
     case HSET_DEL_GET_COOKIE:
         ret = _hset_del_item(ctx->htbl[hset_idx].handle, &ctx->htbl[h_idx],
-                             uevent);
+                             uevent, /* check_cookie */ false);
+        break;
+
+    case HSET_DEL_WITH_COOKIE:
+        ret = _hset_del_item(ctx->htbl[hset_idx].handle, &ctx->htbl[h_idx],
+                             uevent, /* check_cookie */ true);
         break;
 
     case HSET_MOD:
