@@ -750,7 +750,8 @@ static int _hset_del_item(struct handle* hset,
 static int _hset_mod_item(struct handle* hset,
                           struct htbl_entry* item,
                           uint32_t emask,
-                          void* cookie) {
+                          void* cookie,
+                          bool check_cookie) {
     uint mod_cnt = 0;
     struct handle_ref* ref;
     struct handle_ref* tmp;
@@ -760,6 +761,11 @@ static int _hset_mod_item(struct handle* hset,
         if (ref->parent == hset) {
             mod_cnt++;
             LTRACEF("%p: %p\n", ref->parent, ref->handle);
+
+            // If `check_cookie` is not set, replace the cookie.
+            // If it is set, verify that it matches the stored cookie.
+            if (check_cookie && ref->cookie != cookie)
+                return ERR_NOT_FOUND;
             handle_set_update_ref(ref, emask, cookie);
         }
     }
@@ -808,7 +814,14 @@ static int _hset_ctrl_locked(handle_id_t hset_id,
 
     case HSET_MOD:
         ret = _hset_mod_item(ctx->htbl[hset_idx].handle, &ctx->htbl[h_idx],
-                             uevent->event, (void*)(uintptr_t)uevent->cookie);
+                             uevent->event, (void*)(uintptr_t)uevent->cookie,
+                             /* check_cookie */ false);
+        break;
+
+    case HSET_MOD_WITH_COOKIE:
+        ret = _hset_mod_item(ctx->htbl[hset_idx].handle, &ctx->htbl[h_idx],
+                             uevent->event, (void*)(uintptr_t)uevent->cookie,
+                             /* check_cookie */ true);
         break;
 
     default:
