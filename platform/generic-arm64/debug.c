@@ -71,9 +71,13 @@ static void map_uart(paddr_t reg_paddr, enum uart_type new_uart_type) {
     /*
      * MMIO Guard map UART registers. Ignore not supported which implies that
      * guard is not used.
+     *
+     * TODO: Figure out why we sometimes get ERR_INVALID_ARGS when MMIO Guard is
+     * not supported. It happens on qemu-generic-arm64-gicv3-test-debug builds.
      */
     ret = hypervisor_mmio_map_region(reg_pbase, PAGE_SIZE);
-    if (ret != NO_ERROR && ret != ERR_NOT_SUPPORTED) {
+    if (ret != NO_ERROR && ret != ERR_NOT_SUPPORTED &&
+        ret != ERR_INVALID_ARGS) {
         dprintf(CRITICAL, "failed to mmio guard map uart. error=%d\n", ret);
         return;
     }
@@ -83,7 +87,7 @@ static void map_uart(paddr_t reg_paddr, enum uart_type new_uart_type) {
     uart_base = (uint8_t*)page_vaddr + (reg_paddr - reg_pbase);
 }
 
-void generic_arm64_setup_uart(void* fdt) {
+void generic_arm64_setup_uart(const void* fdt) {
     enum uart_type uart_type;
     int fdt_chosen_offset = fdt_path_offset(fdt, "/chosen");
     int fdt_stdout_path_len;

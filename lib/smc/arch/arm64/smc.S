@@ -49,6 +49,50 @@ FUNCTION(smc8)
 FUNCTION(hvc8)
     smc8_hvc8 hvc
 
+.macro smc8_hvc8_ret18, instr
+    /*
+     * Save x19 and lr. The SMC calling convention says el3 does not need to
+     * preserve x8 (return value ptr). The aarch64 calling convention (AAPCS64)
+     * says x8 is caller-saved even when used as the return value pointer.
+     */
+    push    x19, lr
+    mov     x19, x8 /* preserve return value pointer in x19  */
+
+    mov     x8,  xzr
+    mov     x9,  xzr
+    mov     x10, xzr
+    mov     x11, xzr
+    mov     x12, xzr
+    mov     x13, xzr
+    mov     x14, xzr
+    mov     x15, xzr
+    mov     x16, xzr
+    mov     x17, xzr
+
+    \instr  #0
+
+    /* Copy 8-register smc return value plus x8-x17 into struct smc_ret18 */
+    stp     x0,  x1,  [x19], #16
+    stp     x2,  x3,  [x19], #16
+    stp     x4,  x5,  [x19], #16
+    stp     x6,  x7,  [x19], #16
+    stp     x8,  x9,  [x19], #16
+    stp     x10, x11, [x19], #16
+    stp     x12, x13, [x19], #16
+    stp     x14, x15, [x19], #16
+    stp     x16, x17, [x19], #16
+
+    pop     x19, lr
+
+    ret
+.endm
+
+FUNCTION(smc8_ret18)
+    smc8_hvc8_ret18 smc
+
+FUNCTION(hvc8_ret18)
+    smc8_hvc8_ret18 hvc
+
 .macro smc18_hvc18, instr
     push x19, lr
     mov  x19, x8
