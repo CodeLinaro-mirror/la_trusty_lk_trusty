@@ -29,6 +29,7 @@
 #define HSET_ADD 0
 #define HSET_DEL 1
 #define HSET_MOD 2
+#define HSET_DEL_GET_COOKIE 3
 
 __BEGIN_CDECLS
 
