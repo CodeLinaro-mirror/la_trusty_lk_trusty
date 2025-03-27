@@ -285,4 +285,45 @@ status_t arm_ffa_handle_direct_req2(struct smc_ret18* regs);
 status_t arm_ffa_register_direct_req2_handler(
         uuid_t uuid,
         arm_ffa_direct_req2_handler_t handler);
+
+/**
+ * arm_ffa_partition_info_get_count() - Get number of partitions for UUID.
+ *
+ * It is necessary to know how many partitions to allocate buffer for before
+ * calling arm_ffa_partition_info_get_desc(). This function helps with that.
+ *
+ * @uuid_obj: The UUID specifying the partition.
+ * @count: [out] A pointer to return the number of partition info descriptors.
+ *         Must not be %NULL.
+ *
+ * Return: 0 on success, a negative LK error code on failure.
+ */
+status_t arm_ffa_partition_info_get_count(uuid_t uuid_obj, size_t* count_out);
+
+/**
+ * arm_ffa_partition_info_get_desc() - Get partition descriptors for UUID.
+ *
+ * @uuid_obj: The UUID specifying the partition.
+ * @num_desc: The maximal number of descriptors that @desc can hold.
+ * @desc: [out] A pointer to a buffer large enough to hold *@num_desc
+ *        partition info descriptors. Must not be %NULL.
+ * @count_out: [out] A pointer to return the number of partition info
+ *             descriptors copied into @desc. Must not be %NULL. Upon
+ *             success, *@count_out will be between zero and @num_desc.
+ *
+ * Callers should first call arm_ffa_partition_info_get_count() to obtain the
+ * number of descriptors to allocate space for in @desc. The descriptor capacity
+ * should then be passed in @num_desc.
+ *
+ * Return:
+ * * %0                       - on success, a negative LK error code on failure.
+ * * %ERR_NOT_ENOUGH_BUFFER   - if @num_desc is too small to store the response
+ * * %ERR_INVALID_ARGS        - if @desc or @count_out are %NULL
+ * * a negative LK error code - on any other failure.
+ */
+status_t arm_ffa_partition_info_get_desc(uuid_t uuid_obj,
+                                         size_t num_desc,
+                                         struct ffa_part_info_desc* desc,
+                                         size_t* count_out);
+
 #endif
