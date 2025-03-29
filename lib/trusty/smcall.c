@@ -132,7 +132,8 @@ static long trusty_sm_stdcall(struct smc32_args* args) {
     case SMC_SC_VIRTIO_STOP:
         res = get_ns_mem_buf(args, &ns_buf_id, &ns_sz);
         if (res == NO_ERROR)
-            res = virtio_stop(args->client_id, ns_buf_id, ns_sz, ns_mmu_flags);
+            res = virtio_stop(args->client_id, ns_buf_id, ns_sz, ns_mmu_flags,
+                              true);
         break;
 
     case SMC_SC_VDEV_RESET:
