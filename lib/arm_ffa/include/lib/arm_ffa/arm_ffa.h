@@ -133,6 +133,41 @@ status_t arm_ffa_mem_retrieve_start(uint16_t sender_id,
 status_t arm_ffa_mem_retrieve_next_frag(
         uint64_t handle,
         struct arm_ffa_mem_frag_info* frag_info);
+
+/**
+ * arm_ffa_mem_share_kernel_buffer() - Share kernel buffer over FFA.
+ *
+ * @receiver_id:    Id of the memory receiver.
+ * @buffer:         The start of the buffer. The address must be aligned to
+ *                  FFA_PAGE_SIZE.
+ * @num_ffa_pages:  Number of pages in the buffer. This uses FFA_PAGE_SIZE which
+ *                  may differ from Trusty's page size.
+ * @arch_mmu_flags: MMU flags used when allocating the buffer. Buffers must have
+ *                  the NO_EXECUTE bit.
+ * @handle:         [out] The handle identifying the memory region in the
+ *                  transaction.
+ *
+ * Grabs and releases the RXTX buffer lock.
+ *
+ * Return: 0 on success, LK error code on failure.
+ */
+status_t arm_ffa_mem_share_kernel_buffer(uint16_t receiver_id,
+                                         paddr_t buffer,
+                                         size_t num_ffa_pages,
+                                         uint arch_mmu_flags,
+                                         uint64_t* handle);
+
+/**
+ * arm_ffa_mem_reclaim() - Reclaim memory shared over FFA.
+ *
+ * @handle: The handle identifying the previously shared memory region. This
+ *          must have been the result of a call to
+ *          arm_ffa_mem_share_kernel_buffer().
+ *
+ * Return: 0 on success, LK error code on failure.
+ */
+status_t arm_ffa_mem_reclaim(uint64_t handle);
+
 /**
  * arm_ffa_rx_release() - Relinquish ownership of the RX buffer.
  *
@@ -191,7 +226,7 @@ struct smc_ret18 arm_ffa_msg_send_direct_resp(
 status_t arm_ffa_msg_send_direct_req2(
         uuid_t uuid,
         uint16_t receiver_id,
-        uint64_t args[static ARM_FFA_MSG_EXTENDED_ARGS_COUNT],
+        const uint64_t args[static ARM_FFA_MSG_EXTENDED_ARGS_COUNT],
         struct smc_ret18* resp);
 
 /**
@@ -250,4 +285,45 @@ status_t arm_ffa_handle_direct_req2(struct smc_ret18* regs);
 status_t arm_ffa_register_direct_req2_handler(
         uuid_t uuid,
         arm_ffa_direct_req2_handler_t handler);
+
+/**
+ * arm_ffa_partition_info_get_count() - Get number of partitions for UUID.
+ *
+ * It is necessary to know how many partitions to allocate buffer for before
+ * calling arm_ffa_partition_info_get_desc(). This function helps with that.
+ *
+ * @uuid_obj: The UUID specifying the partition.
+ * @count: [out] A pointer to return the number of partition info descriptors.
+ *         Must not be %NULL.
+ *
+ * Return: 0 on success, a negative LK error code on failure.
+ */
+status_t arm_ffa_partition_info_get_count(uuid_t uuid_obj, size_t* count_out);
+
+/**
+ * arm_ffa_partition_info_get_desc() - Get partition descriptors for UUID.
+ *
+ * @uuid_obj: The UUID specifying the partition.
+ * @num_desc: The maximal number of descriptors that @desc can hold.
+ * @desc: [out] A pointer to a buffer large enough to hold *@num_desc
+ *        partition info descriptors. Must not be %NULL.
+ * @count_out: [out] A pointer to return the number of partition info
+ *             descriptors copied into @desc. Must not be %NULL. Upon
+ *             success, *@count_out will be between zero and @num_desc.
+ *
+ * Callers should first call arm_ffa_partition_info_get_count() to obtain the
+ * number of descriptors to allocate space for in @desc. The descriptor capacity
+ * should then be passed in @num_desc.
+ *
+ * Return:
+ * * %0                       - on success, a negative LK error code on failure.
+ * * %ERR_NOT_ENOUGH_BUFFER   - if @num_desc is too small to store the response
+ * * %ERR_INVALID_ARGS        - if @desc or @count_out are %NULL
+ * * a negative LK error code - on any other failure.
+ */
+status_t arm_ffa_partition_info_get_desc(uuid_t uuid_obj,
+                                         size_t num_desc,
+                                         struct ffa_part_info_desc* desc,
+                                         size_t* count_out);
+
 #endif

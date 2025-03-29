@@ -353,6 +353,68 @@ static status_t arm_ffa_call_mem_frag_rx(uint64_t handle,
     }
 }
 
+static status_t arm_ffa_call_mem_share(size_t num_comp_mrd,
+                                       size_t num_cons_mrd,
+                                       uint32_t* total_len,
+                                       uint32_t* fragment_len,
+                                       uint64_t* handle) {
+    struct smc_ret8 smc_ret;
+    struct ffa_mtd_v1_0* req_v1_0 = ffa_tx;
+    struct ffa_mtd_v1_1* req_v1_1 = ffa_tx;
+    size_t len;
+    int32_t error;
+
+    DEBUG_ASSERT(is_mutex_held(&ffa_rxtx_buffer_lock));
+
+    if (ffa_version < FFA_VERSION(1, 1)) {
+        len = offsetof(struct ffa_mtd_v1_0, emad[0]) +
+              (req_v1_0->emad_count * sizeof(struct ffa_emad)) +
+              (num_comp_mrd * sizeof(struct ffa_comp_mrd)) +
+              (num_cons_mrd * sizeof(struct ffa_cons_mrd));
+    } else {
+        len = req_v1_1->emad_offset +
+              (req_v1_1->emad_count * req_v1_1->emad_size) +
+              (num_comp_mrd * sizeof(struct ffa_comp_mrd)) +
+              (num_cons_mrd * sizeof(struct ffa_cons_mrd));
+    }
+
+    /* w3 and w4 MBZ since tx buffer is used, the rest SBZ */
+    smc_ret = smc8(SMC_FC64_FFA_MEM_SHARE, len, len, 0, 0, 0, 0, 0);
+    switch ((uint32_t)smc_ret.r0) {
+    case SMC_FC_FFA_SUCCESS:
+        if (total_len) {
+            *total_len = (uint32_t)smc_ret.r1;
+        }
+        if (fragment_len) {
+            *fragment_len = (uint32_t)smc_ret.r2;
+        }
+        if (handle) {
+            *handle = (uint32_t)smc_ret.r2;
+            *handle |= ((uint64_t)smc_ret.r3) << 32;
+        }
+        return NO_ERROR;
+    case SMC_FC_FFA_ERROR:
+        error = (int32_t)smc_ret.r2;
+        switch (error) {
+        case FFA_ERROR_INVALID_PARAMETERS:
+            return ERR_NOT_SUPPORTED;
+        case FFA_ERROR_DENIED:
+            return ERR_BAD_STATE;
+        case FFA_ERROR_NO_MEMORY:
+            return ERR_NO_MEMORY;
+        case FFA_ERROR_BUSY:
+            return ERR_BUSY;
+        case FFA_ERROR_ABORTED:
+            return ERR_CANCELLED;
+        default:
+            TRACEF("Unexpected error: 0x%x\n", error);
+            return ERR_NOT_VALID;
+        }
+    default:
+        return ERR_NOT_VALID;
+    }
+}
+
 static status_t arm_ffa_call_mem_relinquish(
         uint64_t handle,
         uint32_t flags,
@@ -579,7 +641,7 @@ struct smc_ret18 arm_ffa_msg_send_direct_resp2(
 status_t arm_ffa_msg_send_direct_req2(
         uuid_t uuid,
         uint16_t receiver_id,
-        uint64_t args[static ARM_FFA_MSG_EXTENDED_ARGS_COUNT],
+        const uint64_t args[static ARM_FFA_MSG_EXTENDED_ARGS_COUNT],
         struct smc_ret18* resp) {
     struct smc_ret18 smc_ret;
     uint64_t uuid_lo_hi[2];
@@ -819,6 +881,88 @@ static void arm_ffa_populate_receive_req_tx_buffer(uint16_t sender_id,
 
     memset(emad, 0, sizeof(struct ffa_emad));
     emad[0].mapd.endpoint_id = ffa_local_id;
+}
+
+static void arm_ffa_populate_share_tx_buffer(uint16_t receiver_id,
+                                             paddr_t buffer,
+                                             size_t num_ffa_pages,
+                                             uint arch_mmu_flags,
+                                             uint64_t tag) {
+    struct ffa_mtd_v1_0* req_v1_0 = ffa_tx;
+    struct ffa_mtd_v1_1* req_v1_1 = ffa_tx;
+    struct ffa_mtd_common* req = ffa_tx;
+    struct ffa_emad* emad;
+    ffa_mem_attr8_t attributes = 0;
+    ffa_mem_perm8_t permissions = 0;
+    uint32_t comp_mrd_offset = 0;
+    struct ffa_comp_mrd* comp_mrd;
+
+    DEBUG_ASSERT(is_mutex_held(&ffa_rxtx_buffer_lock));
+
+    if (ffa_version < FFA_VERSION(1, 1)) {
+        memset(req_v1_0, 0, sizeof(struct ffa_mtd_v1_0));
+    } else {
+        memset(req_v1_1, 0, sizeof(struct ffa_mtd_v1_1));
+    }
+
+    req->sender_id = ffa_local_id;
+
+    switch (arch_mmu_flags & ARCH_MMU_FLAG_CACHE_MASK) {
+    case ARCH_MMU_FLAG_UNCACHED_DEVICE:
+        attributes |= FFA_MEM_ATTR_DEVICE_NGNRE;
+        break;
+    case ARCH_MMU_FLAG_UNCACHED:
+        attributes |= FFA_MEM_ATTR_NORMAL_MEMORY_UNCACHED;
+        break;
+    case ARCH_MMU_FLAG_CACHED:
+        attributes |= FFA_MEM_ATTR_NORMAL_MEMORY_CACHED_WB |
+                      FFA_MEM_ATTR_INNER_SHAREABLE;
+        break;
+    }
+
+    req->memory_region_attributes = attributes;
+    req->flags = FFA_MTD_FLAG_TYPE_SHARE_MEMORY;
+    /* We must use the same tag as the one used by the receiver to share . */
+    req->tag = tag;
+    /* MBZ for MEM_SHARE */
+    req->handle = 0;
+
+    if (ffa_version < FFA_VERSION(1, 1)) {
+        /*
+         * We only support retrieving memory for ourselves for now.
+         * TODO: Also support stream endpoints. Possibly more than one.
+         */
+        req_v1_0->emad_count = 1;
+        emad = req_v1_0->emad;
+    } else {
+        req_v1_1->emad_count = 1;
+        req_v1_1->emad_size = sizeof(struct ffa_emad);
+        req_v1_1->emad_offset = sizeof(struct ffa_mtd_v1_1);
+        emad = (struct ffa_emad*)((uint8_t*)req_v1_1 + req_v1_1->emad_offset);
+    }
+
+    memset(emad, 0, sizeof(struct ffa_emad));
+    emad[0].mapd.endpoint_id = receiver_id;
+    permissions = FFA_MEM_PERM_NX;
+    if (arch_mmu_flags & ARCH_MMU_FLAG_PERM_RO) {
+        permissions |= FFA_MEM_PERM_RO;
+    } else {
+        permissions |= FFA_MEM_PERM_RW;
+    }
+    emad[0].mapd.memory_access_permissions = permissions;
+    if (ffa_version < FFA_VERSION(1, 1)) {
+        /* We only support one emad */
+        comp_mrd_offset = sizeof(struct ffa_mtd_v1_0) + sizeof(struct ffa_emad);
+    } else {
+        comp_mrd_offset = sizeof(struct ffa_mtd_v1_1) + sizeof(struct ffa_emad);
+    }
+    emad[0].comp_mrd_offset = comp_mrd_offset;
+
+    comp_mrd = (struct ffa_comp_mrd*)((uint8_t*)emad + sizeof(struct ffa_emad));
+    comp_mrd->total_page_count = num_ffa_pages;
+    comp_mrd->address_range_count = 1;
+    comp_mrd->address_range_array[0].address = buffer;
+    comp_mrd->address_range_array[0].page_count = num_ffa_pages;
 }
 
 /* *desc_buffer is malloc'd and on success passes responsibility to free to
@@ -1123,6 +1267,73 @@ status_t arm_ffa_mem_retrieve_next_frag(
     return NO_ERROR;
 }
 
+status_t arm_ffa_mem_share_kernel_buffer(uint16_t receiver_id,
+                                         paddr_t buffer,
+                                         size_t num_ffa_pages,
+                                         uint arch_mmu_flags,
+                                         uint64_t* handle) {
+    status_t res;
+    uint32_t len_out, fragment_len_out;
+
+    DEBUG_ASSERT(handle);
+
+    if (buffer % FFA_PAGE_SIZE) {
+        LTRACEF("Buffer address must be page-aligned\n");
+        return ERR_INVALID_ARGS;
+    }
+    if (!(arch_mmu_flags & ARCH_MMU_FLAG_PERM_NO_EXECUTE)) {
+        LTRACEF("Only non-executable buffers may be shared over FFA\n");
+        return ERR_INVALID_ARGS;
+    }
+
+    mutex_acquire(&ffa_rxtx_buffer_lock);
+
+    /* Populate the tx buffer with 1 composite mrd and 1 constituent mrd */
+    arm_ffa_populate_share_tx_buffer(receiver_id, buffer, num_ffa_pages,
+                                     arch_mmu_flags, 0);
+    res = arm_ffa_call_mem_share(1, 1, &len_out, &fragment_len_out, handle);
+    LTRACEF("total_len: %u, fragment_len: %u, handle: %" PRIx64 "\n", len_out,
+            fragment_len_out, *handle);
+    if (res != NO_ERROR) {
+        TRACEF("FF-A memory share failed, err= %d\n", res);
+    }
+
+    mutex_release(&ffa_rxtx_buffer_lock);
+    return res;
+}
+
+status_t arm_ffa_mem_reclaim(uint64_t handle) {
+    struct smc_ret8 smc_ret;
+    uint32_t handle_lo = (uint32_t)handle;
+    uint32_t handle_hi = (uint32_t)(handle >> 32);
+    uint32_t flags = 0;
+
+    smc_ret = smc8(SMC_FC_FFA_MEM_RECLAIM, handle_lo, handle_hi, flags, 0, 0, 0,
+                   0);
+
+    switch ((uint32_t)smc_ret.r0) {
+    case SMC_FC_FFA_SUCCESS:
+        return NO_ERROR;
+    case SMC_FC_FFA_ERROR:
+        switch ((int32_t)smc_ret.r2) {
+        case FFA_ERROR_INVALID_PARAMETERS:
+            return ERR_INVALID_ARGS;
+        case FFA_ERROR_NO_MEMORY:
+            return ERR_NO_MEMORY;
+        case FFA_ERROR_DENIED:
+            return ERR_BAD_STATE;
+        case FFA_ERROR_ABORTED:
+            return ERR_CANCELLED;
+        default:
+            TRACEF("Unexpected FFA_ERROR: %lx\n", smc_ret.r2);
+            return ERR_NOT_VALID;
+        }
+    default:
+        TRACEF("Unexpected FFA SMC: %lx\n", smc_ret.r0);
+        return ERR_NOT_VALID;
+    }
+}
+
 status_t arm_ffa_rx_release(void) {
     status_t res;
     ASSERT(is_mutex_held(&ffa_rxtx_buffer_lock));
@@ -1289,6 +1500,147 @@ err_alloc_tx:
 
     return res;
 }
+
+#if TRUSTY_VM_GUEST
+/*
+ * If num_desc is zero, return number of descriptors in count_out.
+ * If num_desc is non-zero, retrieve descriptors in ffa_rx and return the number
+ * of descriptors in count_out.
+ *
+ * If FF-A version is 1.0, the function must be called with
+ * ffa_rxtx_buffer_lock held. For later FF-A versions, the ffa_rxtx_buffer_lock
+ * must be held when num_desc is non-zero.
+ *
+ * If the function returns NO_ERROR, the caller must release the ffa_rx buffer
+ * unless num_desc was non-zero and FF-A version is later than 1.0.
+ * If an error is returned, the caller must release the ffa_rxtx_buffer_lock if
+ * it was acquired prior to the call.
+ */
+static status_t arm_ffa_call_partition_info_get(uuid_t uuid_obj,
+                                                size_t num_desc,
+                                                uint32_t flags,
+                                                size_t* count_out) {
+    int32_t error;
+    struct smc_ret18 smc_ret;
+    uint64_t uuid[2];
+
+    DEBUG_ASSERT(count_out);
+    /* FF-A adds a flag to request count only so the rx buffer isn't acquired */
+    DEBUG_ASSERT((flags & FFA_PARTITION_INFO_GET_FLAG_RETURN_COUNT_ONLY) ||
+                 is_mutex_held(&ffa_rxtx_buffer_lock));
+
+    uuid_to_le64_pair(uuid_obj, uuid);
+
+    smc_ret = smc18(SMC_FC_FFA_PARTITION_INFO_GET, uuid[0] & 0xFFFFFFFFU,
+                    uuid[0] >> 32, uuid[1] & 0xFFFFFFFFU, uuid[1] >> 32, flags,
+                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    switch ((uint32_t)smc_ret.r0) {
+    case SMC_FC_FFA_SUCCESS:
+        /* FF-A 1.0 does not include descriptor size in the response */
+        if (num_desc > 0 && ffa_version > FFA_VERSION(1, 0)) {
+            /* If Bit[0] in flags is 0, r3 holds the size of each descriptor */
+            if ((uint32_t)smc_ret.r3 != sizeof(struct ffa_part_info_desc)) {
+                panic("Expected descriptor size (%zu) != size in response (%u)\n",
+                      sizeof(struct ffa_part_info_desc), (uint32_t)smc_ret.r3);
+            }
+        }
+        *count_out = (uint32_t)smc_ret.r2;
+        return NO_ERROR;
+    case SMC_FC_FFA_ERROR:
+        error = (int32_t)smc_ret.r2;
+        switch (error) {
+        case FFA_ERROR_BUSY:
+            return ERR_BUSY;
+        case FFA_ERROR_INVALID_PARAMETERS:
+            return ERR_INVALID_ARGS;
+        case FFA_ERROR_NO_MEMORY:
+            return ERR_NO_MEMORY;
+        case FFA_ERROR_DENIED:
+            return ERR_BAD_STATE;
+        case FFA_ERROR_NOT_SUPPORTED:
+            return ERR_NOT_SUPPORTED;
+        case FFA_ERROR_NOT_READY:
+            return ERR_NOT_READY;
+        default:
+            TRACEF("Unexpected FFA_ERROR: %x\n", error);
+            return ERR_NOT_VALID;
+        }
+    default:
+        return ERR_NOT_VALID;
+    }
+}
+
+status_t arm_ffa_partition_info_get_count(uuid_t uuid_obj, size_t* count_out) {
+    status_t res;
+    size_t num_desc = 0;
+    uint32_t flags = 0;
+    if (ffa_version == FFA_VERSION(1, 0)) {
+        /* FF-A version 1.0 acquires the rx buffer */
+        mutex_acquire(&ffa_rxtx_buffer_lock);
+    } else {
+        /* FF-A version 1.1 and later does not need rx buffer to get count */
+        flags |= FFA_PARTITION_INFO_GET_FLAG_RETURN_COUNT_ONLY;
+    }
+
+    res = arm_ffa_call_partition_info_get(uuid_obj, num_desc, flags, count_out);
+
+    if (ffa_version == FFA_VERSION(1, 0)) {
+        if (res != NO_ERROR) {
+            TRACEF("Call to PARTITION_INFO_GET failed, err = %d\n", res);
+            mutex_release(&ffa_rxtx_buffer_lock);
+            return res;
+        }
+        /* This also releases the rxtx buffer lock */
+        arm_ffa_rx_release();
+    }
+
+    return res;
+}
+
+status_t arm_ffa_partition_info_get_desc(uuid_t uuid_obj,
+                                         size_t num_desc,
+                                         struct ffa_part_info_desc* desc,
+                                         size_t* count_out) {
+    status_t res = NO_ERROR;
+    size_t count;
+    uint32_t flags = 0;
+
+    if (num_desc * sizeof(struct ffa_part_info_desc) > ffa_buf_size) {
+        return ERR_TOO_BIG;
+    }
+
+    if (!count_out || !desc) {
+        return ERR_INVALID_ARGS;
+    }
+
+    mutex_acquire(&ffa_rxtx_buffer_lock);
+
+    /* Clear the entire rx buffer */
+    memset(ffa_rx, 0, ffa_buf_size);
+
+    res = arm_ffa_call_partition_info_get(uuid_obj, num_desc, flags, &count);
+    /* On failure, only release rxtx lock; release buffer and lock otherwise */
+    if (res != NO_ERROR) {
+        TRACEF("Call to PARTITION_INFO_GET failed, err = %d\n", res);
+        mutex_release(&ffa_rxtx_buffer_lock);
+        return res;
+    }
+
+    /* Do we have enough space to store all descriptors returned by FFA? */
+    if (count > num_desc) {
+        res = ERR_NOT_ENOUGH_BUFFER;
+        goto err_not_enough_buffer;
+    }
+
+    *count_out = count; /* count is <= num_desc */
+    memcpy(desc, ffa_rx, count * sizeof(struct ffa_part_info_desc));
+
+err_not_enough_buffer:
+    /* This also releases the rxtx buffer lock */
+    arm_ffa_rx_release();
+    return res;
+}
+#endif
 
 static void arm_ffa_init(uint level) {
     status_t res;
