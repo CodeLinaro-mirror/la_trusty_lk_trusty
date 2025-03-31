@@ -41,14 +41,20 @@ const GSC_SVC_UUID: uuid = uuid {
     clock_seq_and_node: [0xa6, 0xd5, 0xf7, 0x29, 0x38, 0x8a, 0x44, 0x5b],
 };
 const UUIDS: [*const uuid; 1] = [&GSC_SVC_UUID as *const uuid];
-const KTIPC_PORT_ACL: ktipc_port_acl = ktipc_port_acl {
+const KTIPC_PORT_ACL_GSC_ONLY: &ktipc_port_acl = &ktipc_port_acl {
     flags: IPC_PORT_ALLOW_TA_CONNECT,
     uuid_num: UUIDS.len() as u32,
     uuids: (&UUIDS).as_ptr(),
     extra_data: core::ptr::null(),
 };
+const KTIPC_PORT_ACL_ANY: &ktipc_port_acl = &ktipc_port_acl {
+    flags: IPC_PORT_ALLOW_TA_CONNECT,
+    uuid_num: 0,
+    uuids: core::ptr::null(),
+    extra_data: core::ptr::null(),
+};
 
-fn map_reserved_memory(reserved_mem: &FdtNode, name: &'static CStr) {
+fn map_reserved_memory(reserved_mem: &FdtNode, name: &'static CStr, acl: &'static ktipc_port_acl) {
     let node = reserved_mem
         .next_compatible(name)
         .expect("Could not get boot param node")
@@ -61,7 +67,7 @@ fn map_reserved_memory(reserved_mem: &FdtNode, name: &'static CStr) {
         reg.size.unwrap_or(0) as usize,
         0,
         name,
-        &KTIPC_PORT_ACL,
+        acl,
     )
     .expect("Could not share boot params");
     if reg_itr.next().is_some() {
@@ -76,13 +82,13 @@ pub fn share_reserved_memory(fdt: &Fdt) {
         .expect("Could not get reserved memory node");
 
     let boot_params = [
-        c"google,open-dice",
-        c"google,session-key-seed",
-        c"google,early-entropy",
-        c"google,auth-token-key-seed",
+        (c"google,open-dice", KTIPC_PORT_ACL_ANY),
+        (c"google,session-key-seed", KTIPC_PORT_ACL_GSC_ONLY),
+        (c"google,early-entropy", KTIPC_PORT_ACL_GSC_ONLY),
+        (c"google,auth-token-key-seed", KTIPC_PORT_ACL_GSC_ONLY),
     ];
 
-    for param in boot_params {
-        map_reserved_memory(&reserved_mem, param);
+    for (name, acl) in boot_params {
+        map_reserved_memory(&reserved_mem, name, acl);
     }
 }
