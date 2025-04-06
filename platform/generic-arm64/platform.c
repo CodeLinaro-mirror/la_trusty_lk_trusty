@@ -27,6 +27,7 @@
 #include <inttypes.h>
 #include <kernel/vm.h>
 #include <lib/device_tree/libfdt_helpers.h>
+#include <lib/dtb_service/dtb_service.h>
 #include <lk/init.h>
 #include <platform/gic.h>
 #include <string.h>
@@ -190,32 +191,39 @@ static void platform_after_vm_init(uint level) {
     paddr_t gicr = generic_arm64_get_reg_base(SMC_GET_GIC_BASE_GICR);
 #elif ARM64_BOOT_PROTOCOL_X0_DTB
     int ret;
-    void* fdt;
+    void* fdt_temp;
     size_t fdt_size;
     paddr_t fdt_paddr = lk_boot_args[0];
-    ret = vmm_alloc_physical(
-            vmm_get_kernel_aspace(), "device_tree_probe", PAGE_SIZE, &fdt, 0,
-            fdt_paddr, 0, ARCH_MMU_FLAG_PERM_NO_EXECUTE | ARCH_MMU_FLAG_CACHED);
+    ret = vmm_alloc_physical(vmm_get_kernel_aspace(), "device_tree_probe",
+                             PAGE_SIZE, &fdt_temp, 0, fdt_paddr, 0,
+                             ARCH_MMU_FLAG_PERM_NO_EXECUTE |
+                                     ARCH_MMU_FLAG_CACHED |
+                                     ARCH_MMU_FLAG_PERM_RO);
     if (ret) {
         dprintf(CRITICAL,
                 "failed to map device tree page at 0x%" PRIxPADDR ": %d\n",
                 fdt_paddr, ret);
         return;
     }
+    const void* fdt = fdt_temp;
+
     if (fdt_check_header(fdt)) {
         dprintf(CRITICAL, "invalid device tree at 0x%" PRIxPADDR ": %d\n",
                 fdt_paddr, ret);
         return;
     }
+
     fdt_size = fdt_totalsize(fdt);
     if (fdt_size > PAGE_SIZE) {
         fdt_size = page_align(fdt_size);
         dprintf(INFO, "remapping device tree with size 0x%zx\n", fdt_size);
         vmm_free_region(vmm_get_kernel_aspace(), (vaddr_t)fdt);
-        ret = vmm_alloc_physical(
-                vmm_get_kernel_aspace(), "device_tree_full", fdt_size, &fdt, 0,
-                fdt_paddr, 0,
-                ARCH_MMU_FLAG_PERM_NO_EXECUTE | ARCH_MMU_FLAG_CACHED);
+        ret = vmm_alloc_physical(vmm_get_kernel_aspace(), "device_tree_full",
+                                 fdt_size, &fdt_temp, 0, fdt_paddr, 0,
+                                 ARCH_MMU_FLAG_PERM_NO_EXECUTE |
+                                         ARCH_MMU_FLAG_CACHED |
+                                         ARCH_MMU_FLAG_PERM_RO);
+        fdt = fdt_temp;
         if (ret) {
             dprintf(CRITICAL,
                     "failed to map device tree at 0x%" PRIxPADDR
@@ -292,6 +300,9 @@ static void platform_after_vm_init(uint level) {
     arm_generic_timer_init(ARM_GENERIC_TIMER_INT, 0);
 
 #if ARM64_BOOT_PROTOCOL_X0_DTB
+    if (dtb_set(fdt, fdt_size) != NO_ERROR) {
+        dprintf(CRITICAL, "failed to set device tree\n");
+    }
     pci_init_fdt(fdt); /* ignore pci init errors */
 #endif
 }

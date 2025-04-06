@@ -26,6 +26,7 @@
 #include <arch/ops.h>
 #include <interface/arm_ffa/arm_ffa.h>
 #include <lib/smc/smc.h>
+#include <lib/trusty/uuid.h>
 #include <stdbool.h>
 
 /**
@@ -132,6 +133,41 @@ status_t arm_ffa_mem_retrieve_start(uint16_t sender_id,
 status_t arm_ffa_mem_retrieve_next_frag(
         uint64_t handle,
         struct arm_ffa_mem_frag_info* frag_info);
+
+/**
+ * arm_ffa_mem_share_kernel_buffer() - Share kernel buffer over FFA.
+ *
+ * @receiver_id:    Id of the memory receiver.
+ * @buffer:         The start of the buffer. The address must be aligned to
+ *                  FFA_PAGE_SIZE.
+ * @num_ffa_pages:  Number of pages in the buffer. This uses FFA_PAGE_SIZE which
+ *                  may differ from Trusty's page size.
+ * @arch_mmu_flags: MMU flags used when allocating the buffer. Buffers must have
+ *                  the NO_EXECUTE bit.
+ * @handle:         [out] The handle identifying the memory region in the
+ *                  transaction.
+ *
+ * Grabs and releases the RXTX buffer lock.
+ *
+ * Return: 0 on success, LK error code on failure.
+ */
+status_t arm_ffa_mem_share_kernel_buffer(uint16_t receiver_id,
+                                         paddr_t buffer,
+                                         size_t num_ffa_pages,
+                                         uint arch_mmu_flags,
+                                         uint64_t* handle);
+
+/**
+ * arm_ffa_mem_reclaim() - Reclaim memory shared over FFA.
+ *
+ * @handle: The handle identifying the previously shared memory region. This
+ *          must have been the result of a call to
+ *          arm_ffa_mem_share_kernel_buffer().
+ *
+ * Return: 0 on success, LK error code on failure.
+ */
+status_t arm_ffa_mem_reclaim(uint64_t handle);
+
 /**
  * arm_ffa_rx_release() - Relinquish ownership of the RX buffer.
  *
@@ -146,14 +182,14 @@ status_t arm_ffa_rx_release(void);
  *
  * Return: the values of the CPU registers on return to Trusty.
  */
-struct smc_ret8 arm_ffa_call_error(enum ffa_error err);
+struct smc_ret18 arm_ffa_call_error(enum ffa_error err);
 
 /**
  * arm_ffa_call_msg_wait() - Invoke FFA_MSG_WAIT.
  *
  * Return: the values of the CPU registers on return to Trusty.
  */
-struct smc_ret8 arm_ffa_call_msg_wait(void);
+struct smc_ret18 arm_ffa_call_msg_wait(void);
 
 /**
  * arm_ffa_msg_send_direct_resp() - Send a direct message response.
@@ -168,13 +204,43 @@ struct smc_ret8 arm_ffa_call_msg_wait(void);
  *
  * Return: the values of the CPU registers on return to Trusty.
  */
-struct smc_ret8 arm_ffa_msg_send_direct_resp(
-        const struct smc_ret8* direct_req_regs,
+struct smc_ret18 arm_ffa_msg_send_direct_resp(
+        const struct smc_ret18* direct_req_regs,
         ulong a0,
         ulong a1,
         ulong a2,
         ulong a3,
         ulong a4);
+
+/**
+ * arm_ffa_msg_send_direct_req2() - Send a direct message request.
+ *
+ * @uuid: Handler UUID.
+ * @receiver_id: Receiver ID.
+ * @args: Contents of message request - x4-x17. Must not be %NULL.
+ * @resp: The registers passed back in response to the direct message iff
+ *        the request was successful. Must not be %NULL.
+ *
+ * Return: 0 on success, LK error code on failure.
+ */
+status_t arm_ffa_msg_send_direct_req2(
+        uuid_t uuid,
+        uint16_t receiver_id,
+        uint64_t args[static ARM_FFA_MSG_EXTENDED_ARGS_COUNT],
+        struct smc_ret18* resp);
+
+/**
+ * arm_ffa_msg_send_direct_resp2() - Send a direct message response.
+ *
+ * @direct_req_regs: The registers passed back in response to the direct message
+ *        iff the request was successful. Must not be %NULL.
+ * @args: Contents of message response - x4-x17. Must not be %NULL.
+ *
+ * Return: the values of the CPU registers on return to Trusty.
+ */
+struct smc_ret18 arm_ffa_msg_send_direct_resp2(
+        const struct smc_ret18* direct_req_regs,
+        uint64_t args[static ARM_FFA_MSG_EXTENDED_ARGS_COUNT]);
 
 /**
  * arm_ffa_console_log() - Output a buffer using %FFA_CONSOLE_LOG.
@@ -185,3 +251,38 @@ struct smc_ret8 arm_ffa_msg_send_direct_resp(
  * Return: the number of characters successfully printed, or an error code.
  */
 ssize_t arm_ffa_console_log(const char* buf, size_t len);
+
+#if ARCH_ARM64
+/**
+ * arm_ffa_direct_req2_handler_t - Handler function for DIRECT_REQ2 calls
+ *
+ * @sender_id: Sender's endpoint ID
+ * @regs: Contents of message - x4-x17
+ *
+ * Return: 0 on success, LK error code on failure.
+ */
+typedef status_t (*arm_ffa_direct_req2_handler_t)(
+        uint16_t sender_id,
+        uint64_t regs[static ARM_FFA_MSG_EXTENDED_ARGS_COUNT]);
+
+/**
+ * arm_ffa_handle_direct_req2() - Handle DIRECT_REQ2 call
+ *
+ * @regs: CPU registers for FFA call
+ *
+ * Return: 0 on success, LK error code on failure.
+ */
+status_t arm_ffa_handle_direct_req2(struct smc_ret18* regs);
+
+/**
+ * arm_ffa_register_direct_req2_handler() - Register DIRECT_REQ2 call handler
+ *
+ * @uuid: UUID of handler to register
+ * @handler: pointer to handler function
+ *
+ * Return: 0 on success, LK error code on failure.
+ */
+status_t arm_ffa_register_direct_req2_handler(
+        uuid_t uuid,
+        arm_ffa_direct_req2_handler_t handler);
+#endif

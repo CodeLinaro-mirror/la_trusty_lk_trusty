@@ -114,6 +114,16 @@ static int smptest_thread_func(void* arg) {
     return 0;
 }
 
+TEST(smptest, check_cpu_active) {
+    uint active_cpu_count = 0;
+    for (uint i = 0; i < SMP_MAX_CPUS; i++) {
+        if (mp_is_cpu_active(i)) {
+            active_cpu_count++;
+        }
+    }
+    EXPECT_GE(active_cpu_count, SMPTEST_MIN_CPU_COUNT);
+}
+
 TEST(smptest, run) {
     bool wait_for_cpus = false;
 
@@ -178,7 +188,8 @@ TEST(smptest, run) {
              * (up to 1 sec, then think they got stuck).
              */
             for (int i = 0; i < 10; i++) {
-                if (smpt->unblock_count != j || smpt->done_count != j) {
+                if (smpt->started &&
+                    (smpt->unblock_count != j || smpt->done_count != j)) {
                     thread_sleep(100);
                 }
             }

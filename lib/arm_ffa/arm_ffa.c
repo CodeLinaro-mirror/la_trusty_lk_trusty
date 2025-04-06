@@ -49,12 +49,31 @@ static void* ffa_rx;
 static bool supports_ns_bit = false;
 static bool supports_rx_release = false;
 static bool console_log_is_unsupported;
-
 static mutex_t ffa_rxtx_buffer_lock = MUTEX_INITIAL_VALUE(ffa_rxtx_buffer_lock);
+#if ARCH_ARM64
+static bool send_direct_req2_is_unsupported;
 
-enum arm_ffa_init_state arm_ffa_init_state(void) {
-    return ffa_init_state;
-}
+static struct bst_root arm_ffa_direct_req2_handler_tree =
+        BST_ROOT_INITIAL_VALUE;
+static spin_lock_t arm_ffa_direct_req2_tree_lock = SPIN_LOCK_INITIAL_VALUE;
+
+/**
+ * struct arm_ffa_direct_req2_bst_obj - Binary search tree object for
+ * ffa_direct_req2 handler
+ * @bst_node: BST node
+ * @uuid_lo_hi: Array that holds UUID as two 64 bit words
+ *              uuid_lo_hi[0] is what the FFA spec labels "Lo" - bytes [0-7]
+ *              uuid_lo_hi[1] is what the FFA spec labels "Hi" - bytes [8-15]
+ * @handler: Pointer to FFA_DIRECT_REQ2 handler function
+ */
+struct arm_ffa_direct_req2_bst_obj {
+    struct bst_node bst_node;
+    uint64_t uuid_lo_hi[2];
+    arm_ffa_direct_req2_handler_t handler;
+};
+static int arm_ffa_direct_req2_handler_compare(struct bst_node* a,
+                                               struct bst_node* b);
+#endif
 
 /**
  * uuid_to_le64_pair() - convert uuid_t to (lo, hi)-pair per FFA spec.
@@ -66,13 +85,79 @@ enum arm_ffa_init_state arm_ffa_init_state(void) {
  */
 static inline void uuid_to_le64_pair(uuid_t uuid_obj,
                                      uint64_t uuid_lo_hi[static 2]) {
-    uuid_lo_hi[0] = (((uint64_t)htole16(uuid_obj.time_hi_and_version) << 48) |
-                     ((uint64_t)htole16(uuid_obj.time_mid) << 32) |
-                     ((uint64_t)htole32(uuid_obj.time_low)));
+    uuid_lo_hi[0] = (((uint64_t)__bswap16(uuid_obj.time_hi_and_version) << 48) |
+                     ((uint64_t)__bswap16(uuid_obj.time_mid) << 32) |
+                     ((uint64_t)__bswap32(uuid_obj.time_low)));
 
     for (int i = 0; i < 8; i++) {
         uuid_lo_hi[1] |= ((uint64_t)uuid_obj.clock_seq_and_node[i]) << (i * 8);
     }
+}
+
+#if ARCH_ARM64
+status_t arm_ffa_register_direct_req2_handler(
+        uuid_t uuid,
+        arm_ffa_direct_req2_handler_t handler) {
+    struct arm_ffa_direct_req2_bst_obj* obj;
+
+    obj = calloc(1, sizeof(*obj));
+    if (!obj) {
+        LTRACEF("ERROR: not enough memory for direct_req2 handler\n");
+        return ERR_NO_MEMORY;
+    }
+
+    uuid_to_le64_pair(uuid, obj->uuid_lo_hi);
+    obj->handler = handler;
+
+    spin_lock(&arm_ffa_direct_req2_tree_lock);
+    if (!bst_insert(&arm_ffa_direct_req2_handler_tree, &obj->bst_node,
+                    arm_ffa_direct_req2_handler_compare)) {
+        spin_unlock(&arm_ffa_direct_req2_tree_lock);
+        free(obj);
+        LTRACEF("ERROR: couldn't insert direct_req2 hander into BST\n");
+        return ERR_ALREADY_EXISTS;
+    } else {
+        spin_unlock(&arm_ffa_direct_req2_tree_lock);
+        return 0;
+    }
+}
+
+static int arm_ffa_direct_req2_handler_compare(struct bst_node* a,
+                                               struct bst_node* b) {
+    struct arm_ffa_direct_req2_bst_obj* obj_a =
+            containerof(a, struct arm_ffa_direct_req2_bst_obj, bst_node);
+    struct arm_ffa_direct_req2_bst_obj* obj_b =
+            containerof(b, struct arm_ffa_direct_req2_bst_obj, bst_node);
+
+    return memcmp(obj_a->uuid_lo_hi, obj_b->uuid_lo_hi,
+                  sizeof(obj_a->uuid_lo_hi));
+}
+
+status_t arm_ffa_handle_direct_req2(struct smc_ret18* regs) {
+    struct arm_ffa_direct_req2_bst_obj search_obj;
+    struct arm_ffa_direct_req2_bst_obj* found_obj;
+    uint16_t sender_id = (regs->r1 >> 16) & 0xffff;
+    search_obj.uuid_lo_hi[0] = regs->r2;
+    search_obj.uuid_lo_hi[1] = regs->r3;
+
+    spin_lock(&arm_ffa_direct_req2_tree_lock);
+    found_obj = bst_search_type(&arm_ffa_direct_req2_handler_tree, &search_obj,
+                                arm_ffa_direct_req2_handler_compare,
+                                struct arm_ffa_direct_req2_bst_obj, bst_node);
+    spin_unlock(&arm_ffa_direct_req2_tree_lock);
+
+    if (found_obj) {
+        return found_obj->handler(sender_id, &regs->r4);
+    } else {
+        LTRACEF("Error: No handler for UUID 0x%016lx 0x%016lx for sender %d\n",
+                regs->r2, regs->r3, sender_id);
+        return ERR_NOT_FOUND;
+    }
+}
+#endif
+
+enum arm_ffa_init_state arm_ffa_init_state(void) {
+    return ffa_init_state;
 }
 
 static status_t arm_ffa_call_id_get(uint16_t* id) {
@@ -268,6 +353,68 @@ static status_t arm_ffa_call_mem_frag_rx(uint64_t handle,
     }
 }
 
+static status_t arm_ffa_call_mem_share(size_t num_comp_mrd,
+                                       size_t num_cons_mrd,
+                                       uint32_t* total_len,
+                                       uint32_t* fragment_len,
+                                       uint64_t* handle) {
+    struct smc_ret8 smc_ret;
+    struct ffa_mtd_v1_0* req_v1_0 = ffa_tx;
+    struct ffa_mtd_v1_1* req_v1_1 = ffa_tx;
+    size_t len;
+    int32_t error;
+
+    DEBUG_ASSERT(is_mutex_held(&ffa_rxtx_buffer_lock));
+
+    if (ffa_version < FFA_VERSION(1, 1)) {
+        len = offsetof(struct ffa_mtd_v1_0, emad[0]) +
+              (req_v1_0->emad_count * sizeof(struct ffa_emad)) +
+              (num_comp_mrd * sizeof(struct ffa_comp_mrd)) +
+              (num_cons_mrd * sizeof(struct ffa_cons_mrd));
+    } else {
+        len = req_v1_1->emad_offset +
+              (req_v1_1->emad_count * req_v1_1->emad_size) +
+              (num_comp_mrd * sizeof(struct ffa_comp_mrd)) +
+              (num_cons_mrd * sizeof(struct ffa_cons_mrd));
+    }
+
+    /* w3 and w4 MBZ since tx buffer is used, the rest SBZ */
+    smc_ret = smc8(SMC_FC64_FFA_MEM_SHARE, len, len, 0, 0, 0, 0, 0);
+    switch ((uint32_t)smc_ret.r0) {
+    case SMC_FC_FFA_SUCCESS:
+        if (total_len) {
+            *total_len = (uint32_t)smc_ret.r1;
+        }
+        if (fragment_len) {
+            *fragment_len = (uint32_t)smc_ret.r2;
+        }
+        if (handle) {
+            *handle = (uint32_t)smc_ret.r2;
+            *handle |= ((uint64_t)smc_ret.r3) << 32;
+        }
+        return NO_ERROR;
+    case SMC_FC_FFA_ERROR:
+        error = (int32_t)smc_ret.r2;
+        switch (error) {
+        case FFA_ERROR_INVALID_PARAMETERS:
+            return ERR_NOT_SUPPORTED;
+        case FFA_ERROR_DENIED:
+            return ERR_BAD_STATE;
+        case FFA_ERROR_NO_MEMORY:
+            return ERR_NO_MEMORY;
+        case FFA_ERROR_BUSY:
+            return ERR_BUSY;
+        case FFA_ERROR_ABORTED:
+            return ERR_CANCELLED;
+        default:
+            TRACEF("Unexpected error: 0x%x\n", error);
+            return ERR_NOT_VALID;
+        }
+    default:
+        return ERR_NOT_VALID;
+    }
+}
+
 static status_t arm_ffa_call_mem_relinquish(
         uint64_t handle,
         uint32_t flags,
@@ -424,39 +571,26 @@ static status_t ffa_call_secondary_ep_register(void) {
 }
 #endif /* WITH_SMP */
 
-struct smc_ret8 arm_ffa_call_error(enum ffa_error err) {
+struct smc_ret18 arm_ffa_call_error(enum ffa_error err) {
     long target = 0; /* Target must be zero (MBZ) at secure FF-A instances */
-    return smc8(SMC_FC_FFA_ERROR, target, (ulong)err, 0, 0, 0, 0, 0);
+    return smc8_ret18(SMC_FC_FFA_ERROR, target, (ulong)err, 0, 0, 0, 0, 0);
 }
 
-struct smc_ret8 arm_ffa_call_msg_wait(void) {
-    return smc8(SMC_FC_FFA_MSG_WAIT, 0, 0, 0, 0, 0, 0, 0);
+struct smc_ret18 arm_ffa_call_msg_wait(void) {
+    return smc8_ret18(SMC_FC_FFA_MSG_WAIT, 0, 0, 0, 0, 0, 0, 0);
 }
 
-struct smc_ret8 arm_ffa_msg_send_direct_resp(
-        const struct smc_ret8* direct_req_regs,
+struct smc_ret18 arm_ffa_msg_send_direct_resp(
+        const struct smc_ret18* direct_req_regs,
         ulong a0,
         ulong a1,
         ulong a2,
         ulong a3,
         ulong a4) {
-    ulong fid;
     uint32_t sender_receiver_id;
     uint32_t flags;
 
     DEBUG_ASSERT(direct_req_regs);
-    switch ((uint32_t)direct_req_regs->r0) {
-    case SMC_FC_FFA_MSG_SEND_DIRECT_REQ:
-        fid = SMC_FC_FFA_MSG_SEND_DIRECT_RESP;
-        break;
-    case SMC_FC64_FFA_MSG_SEND_DIRECT_REQ:
-        fid = SMC_FC64_FFA_MSG_SEND_DIRECT_RESP;
-        break;
-    default:
-        dprintf(CRITICAL, "Invalid direct request function id %lx\n",
-                direct_req_regs->r0);
-        return arm_ffa_call_error(FFA_ERROR_INVALID_PARAMETERS);
-    }
 
     /* Copy and flip the sender from the direct message request */
     sender_receiver_id = ((uint32_t)direct_req_regs->r1 >> 16) |
@@ -464,8 +598,110 @@ struct smc_ret8 arm_ffa_msg_send_direct_resp(
     /* Copy the flags as well */
     flags = direct_req_regs->r2;
 
-    return smc8(fid, sender_receiver_id, flags, a0, a1, a2, a3, a4);
+    switch ((uint32_t)direct_req_regs->r0) {
+    case SMC_FC_FFA_MSG_SEND_DIRECT_REQ:
+        return smc8_ret18(SMC_FC_FFA_MSG_SEND_DIRECT_RESP, sender_receiver_id,
+                          flags, a0, a1, a2, a3, a4);
+    case SMC_FC64_FFA_MSG_SEND_DIRECT_REQ:
+        return smc8_ret18(SMC_FC64_FFA_MSG_SEND_DIRECT_RESP, sender_receiver_id,
+                          flags, a0, a1, a2, a3, a4);
+    default:
+        dprintf(CRITICAL, "Invalid direct request function id %lx\n",
+                direct_req_regs->r0);
+        return arm_ffa_call_error(FFA_ERROR_INVALID_PARAMETERS);
+    }
+
+    __UNREACHABLE;
 }
+
+struct smc_ret18 arm_ffa_msg_send_direct_resp2(
+        const struct smc_ret18* direct_req_regs,
+        uint64_t args[static ARM_FFA_MSG_EXTENDED_ARGS_COUNT]) {
+    uint32_t sender_receiver_id;
+
+    DEBUG_ASSERT(direct_req_regs);
+    DEBUG_ASSERT(args);
+    if ((uint32_t)direct_req_regs->r0 != SMC_FC64_FFA_MSG_SEND_DIRECT_REQ2) {
+        dprintf(CRITICAL, "Invalid direct request function id %x\n",
+                (uint32_t)direct_req_regs->r0);
+        return arm_ffa_call_error(FFA_ERROR_INVALID_PARAMETERS);
+    }
+
+    /* Copy and flip the sender from the direct message request */
+    sender_receiver_id =
+            (direct_req_regs->r1 >> 16) | ((uint32_t)ffa_local_id << 16);
+
+    return smc18(SMC_FC64_FFA_MSG_SEND_DIRECT_RESP2, sender_receiver_id, 0, 0,
+                 args[0], args[1], args[2], args[3], args[4], args[5], args[6],
+                 args[7], args[8], args[9], args[10], args[11], args[12],
+                 args[13]);
+}
+
+#if ARCH_ARM64
+status_t arm_ffa_msg_send_direct_req2(
+        uuid_t uuid,
+        uint16_t receiver_id,
+        uint64_t args[static ARM_FFA_MSG_EXTENDED_ARGS_COUNT],
+        struct smc_ret18* resp) {
+    struct smc_ret18 smc_ret;
+    uint64_t uuid_lo_hi[2];
+    uint32_t fid = SMC_FC64_FFA_MSG_SEND_DIRECT_REQ2;
+    uint32_t sender_receiver_id = ((uint32_t)ffa_local_id << 16) | receiver_id;
+
+    if (send_direct_req2_is_unsupported) {
+        return FFA_ERROR_NOT_SUPPORTED;
+    }
+
+    if (!args || !resp) {
+        return ERR_INVALID_ARGS;
+    }
+
+    uuid_to_le64_pair(uuid, uuid_lo_hi);
+
+    smc_ret = smc18(fid, sender_receiver_id, uuid_lo_hi[0], uuid_lo_hi[1],
+                    args[0], args[1], args[2], args[3], args[4], args[5],
+                    args[6], args[7], args[8], args[9], args[10], args[11],
+                    args[12], args[13]);
+
+    switch ((uint32_t)smc_ret.r0) {
+    case SMC_FC64_FFA_MSG_SEND_DIRECT_RESP2:
+        *resp = smc_ret;
+        return NO_ERROR;
+
+    case SMC_FC_FFA_ERROR:
+        switch ((int32_t)smc_ret.r2) {
+        case FFA_ERROR_NOT_SUPPORTED:
+            send_direct_req2_is_unsupported = true;
+            return ERR_NOT_SUPPORTED;
+        case FFA_ERROR_INVALID_PARAMETERS:
+            dprintf(CRITICAL, "Invalid parameters for direct request2\n");
+            return ERR_INVALID_ARGS;
+        default:
+            return ERR_NOT_VALID;
+        }
+
+    case SMC_UNKNOWN:
+        send_direct_req2_is_unsupported = true;
+        return ERR_NOT_SUPPORTED;
+
+    case SMC_FC_FFA_INTERRUPT:
+        /*
+         * SMC_FC_FFA_INTERRUPT or SMC_FC_FFA_YIELD can be returned per the FF-A
+         * spec but it shouldn't happen when Trusty is the receiver of requests.
+         */
+        panic("Received SMC_FC_FFA_INTERRUPT in response to direct request2");
+
+    case SMC_FC_FFA_YIELD:
+        /* See previous case */
+        panic("Received SMC_FC_FFA_YIELD in response to direct request2");
+
+    default:
+        dprintf(CRITICAL, "Unexpected response (%x) to direct request2\n",
+                (uint32_t)smc_ret.r0);
+        return ERR_NOT_VALID;
+    }
+}
+#endif
 
 ssize_t arm_ffa_console_log(const char* buf, size_t len) {
     struct smc_ret8 smc_ret;
@@ -645,6 +881,88 @@ static void arm_ffa_populate_receive_req_tx_buffer(uint16_t sender_id,
 
     memset(emad, 0, sizeof(struct ffa_emad));
     emad[0].mapd.endpoint_id = ffa_local_id;
+}
+
+static void arm_ffa_populate_share_tx_buffer(uint16_t receiver_id,
+                                             paddr_t buffer,
+                                             size_t num_ffa_pages,
+                                             uint arch_mmu_flags,
+                                             uint64_t tag) {
+    struct ffa_mtd_v1_0* req_v1_0 = ffa_tx;
+    struct ffa_mtd_v1_1* req_v1_1 = ffa_tx;
+    struct ffa_mtd_common* req = ffa_tx;
+    struct ffa_emad* emad;
+    ffa_mem_attr8_t attributes = 0;
+    ffa_mem_perm8_t permissions = 0;
+    uint32_t comp_mrd_offset = 0;
+    struct ffa_comp_mrd* comp_mrd;
+
+    DEBUG_ASSERT(is_mutex_held(&ffa_rxtx_buffer_lock));
+
+    if (ffa_version < FFA_VERSION(1, 1)) {
+        memset(req_v1_0, 0, sizeof(struct ffa_mtd_v1_0));
+    } else {
+        memset(req_v1_1, 0, sizeof(struct ffa_mtd_v1_1));
+    }
+
+    req->sender_id = ffa_local_id;
+
+    switch (arch_mmu_flags & ARCH_MMU_FLAG_CACHE_MASK) {
+    case ARCH_MMU_FLAG_UNCACHED_DEVICE:
+        attributes |= FFA_MEM_ATTR_DEVICE_NGNRE;
+        break;
+    case ARCH_MMU_FLAG_UNCACHED:
+        attributes |= FFA_MEM_ATTR_NORMAL_MEMORY_UNCACHED;
+        break;
+    case ARCH_MMU_FLAG_CACHED:
+        attributes |= FFA_MEM_ATTR_NORMAL_MEMORY_CACHED_WB |
+                      FFA_MEM_ATTR_INNER_SHAREABLE;
+        break;
+    }
+
+    req->memory_region_attributes = attributes;
+    req->flags = FFA_MTD_FLAG_TYPE_SHARE_MEMORY;
+    /* We must use the same tag as the one used by the receiver to share . */
+    req->tag = tag;
+    /* MBZ for MEM_SHARE */
+    req->handle = 0;
+
+    if (ffa_version < FFA_VERSION(1, 1)) {
+        /*
+         * We only support retrieving memory for ourselves for now.
+         * TODO: Also support stream endpoints. Possibly more than one.
+         */
+        req_v1_0->emad_count = 1;
+        emad = req_v1_0->emad;
+    } else {
+        req_v1_1->emad_count = 1;
+        req_v1_1->emad_size = sizeof(struct ffa_emad);
+        req_v1_1->emad_offset = sizeof(struct ffa_mtd_v1_1);
+        emad = (struct ffa_emad*)((uint8_t*)req_v1_1 + req_v1_1->emad_offset);
+    }
+
+    memset(emad, 0, sizeof(struct ffa_emad));
+    emad[0].mapd.endpoint_id = receiver_id;
+    permissions = FFA_MEM_PERM_NX;
+    if (arch_mmu_flags & ARCH_MMU_FLAG_PERM_RO) {
+        permissions |= FFA_MEM_PERM_RO;
+    } else {
+        permissions |= FFA_MEM_PERM_RW;
+    }
+    emad[0].mapd.memory_access_permissions = permissions;
+    if (ffa_version < FFA_VERSION(1, 1)) {
+        /* We only support one emad */
+        comp_mrd_offset = sizeof(struct ffa_mtd_v1_0) + sizeof(struct ffa_emad);
+    } else {
+        comp_mrd_offset = sizeof(struct ffa_mtd_v1_1) + sizeof(struct ffa_emad);
+    }
+    emad[0].comp_mrd_offset = comp_mrd_offset;
+
+    comp_mrd = (struct ffa_comp_mrd*)((uint8_t*)emad + sizeof(struct ffa_emad));
+    comp_mrd->total_page_count = num_ffa_pages;
+    comp_mrd->address_range_count = 1;
+    comp_mrd->address_range_array[0].address = buffer;
+    comp_mrd->address_range_array[0].page_count = num_ffa_pages;
 }
 
 /* *desc_buffer is malloc'd and on success passes responsibility to free to
@@ -949,6 +1267,73 @@ status_t arm_ffa_mem_retrieve_next_frag(
     return NO_ERROR;
 }
 
+status_t arm_ffa_mem_share_kernel_buffer(uint16_t receiver_id,
+                                         paddr_t buffer,
+                                         size_t num_ffa_pages,
+                                         uint arch_mmu_flags,
+                                         uint64_t* handle) {
+    status_t res;
+    uint32_t len_out, fragment_len_out;
+
+    DEBUG_ASSERT(handle);
+
+    if (buffer % FFA_PAGE_SIZE) {
+        LTRACEF("Buffer address must be page-aligned\n");
+        return ERR_INVALID_ARGS;
+    }
+    if (!(arch_mmu_flags & ARCH_MMU_FLAG_PERM_NO_EXECUTE)) {
+        LTRACEF("Only non-executable buffers may be shared over FFA\n");
+        return ERR_INVALID_ARGS;
+    }
+
+    mutex_acquire(&ffa_rxtx_buffer_lock);
+
+    /* Populate the tx buffer with 1 composite mrd and 1 constituent mrd */
+    arm_ffa_populate_share_tx_buffer(receiver_id, buffer, num_ffa_pages,
+                                     arch_mmu_flags, 0);
+    res = arm_ffa_call_mem_share(1, 1, &len_out, &fragment_len_out, handle);
+    LTRACEF("total_len: %u, fragment_len: %u, handle: %" PRIx64 "\n", len_out,
+            fragment_len_out, *handle);
+    if (res != NO_ERROR) {
+        TRACEF("FF-A memory share failed, err= %d\n", res);
+    }
+
+    mutex_release(&ffa_rxtx_buffer_lock);
+    return res;
+}
+
+status_t arm_ffa_mem_reclaim(uint64_t handle) {
+    struct smc_ret8 smc_ret;
+    uint32_t handle_lo = (uint32_t)handle;
+    uint32_t handle_hi = (uint32_t)(handle >> 32);
+    uint32_t flags = 0;
+
+    smc_ret = smc8(SMC_FC_FFA_MEM_RECLAIM, handle_lo, handle_hi, flags, 0, 0, 0,
+                   0);
+
+    switch ((uint32_t)smc_ret.r0) {
+    case SMC_FC_FFA_SUCCESS:
+        return NO_ERROR;
+    case SMC_FC_FFA_ERROR:
+        switch ((int32_t)smc_ret.r2) {
+        case FFA_ERROR_INVALID_PARAMETERS:
+            return ERR_INVALID_ARGS;
+        case FFA_ERROR_NO_MEMORY:
+            return ERR_NO_MEMORY;
+        case FFA_ERROR_DENIED:
+            return ERR_BAD_STATE;
+        case FFA_ERROR_ABORTED:
+            return ERR_CANCELLED;
+        default:
+            TRACEF("Unexpected FFA_ERROR: %lx\n", smc_ret.r2);
+            return ERR_NOT_VALID;
+        }
+    default:
+        TRACEF("Unexpected FFA SMC: %lx\n", smc_ret.r0);
+        return ERR_NOT_VALID;
+    }
+}
+
 status_t arm_ffa_rx_release(void) {
     status_t res;
     ASSERT(is_mutex_held(&ffa_rxtx_buffer_lock));
@@ -1012,8 +1397,13 @@ static status_t arm_ffa_setup(void) {
     }
 
     ffa_version = FFA_VERSION(ver_major_ret, ver_minor_ret);
-    LTRACEF("Negotiated FF-A version %" PRIu16 ".%" PRIu16 "\n", ver_major_ret,
-            ver_minor_ret);
+    if (ffa_version > FFA_CURRENT_VERSION) {
+        /* The SPMC supports a newer version, downgrade us */
+        ffa_version = FFA_CURRENT_VERSION;
+    }
+    LTRACEF("Negotiated FF-A version %" PRIu16 ".%" PRIu16 "\n",
+            FFA_VERSION_TO_MAJOR(ffa_version),
+            FFA_VERSION_TO_MINOR(ffa_version));
 
     res = arm_ffa_call_id_get(&ffa_local_id);
     if (res != NO_ERROR) {
