@@ -641,7 +641,7 @@ struct smc_ret18 arm_ffa_msg_send_direct_resp2(
 status_t arm_ffa_msg_send_direct_req2(
         uuid_t uuid,
         uint16_t receiver_id,
-        uint64_t args[static ARM_FFA_MSG_EXTENDED_ARGS_COUNT],
+        const uint64_t args[static ARM_FFA_MSG_EXTENDED_ARGS_COUNT],
         struct smc_ret18* resp) {
     struct smc_ret18 smc_ret;
     uint64_t uuid_lo_hi[2];
@@ -1500,6 +1500,147 @@ err_alloc_tx:
 
     return res;
 }
+
+#if TRUSTY_VM_GUEST
+/*
+ * If num_desc is zero, return number of descriptors in count_out.
+ * If num_desc is non-zero, retrieve descriptors in ffa_rx and return the number
+ * of descriptors in count_out.
+ *
+ * If FF-A version is 1.0, the function must be called with
+ * ffa_rxtx_buffer_lock held. For later FF-A versions, the ffa_rxtx_buffer_lock
+ * must be held when num_desc is non-zero.
+ *
+ * If the function returns NO_ERROR, the caller must release the ffa_rx buffer
+ * unless num_desc was non-zero and FF-A version is later than 1.0.
+ * If an error is returned, the caller must release the ffa_rxtx_buffer_lock if
+ * it was acquired prior to the call.
+ */
+static status_t arm_ffa_call_partition_info_get(uuid_t uuid_obj,
+                                                size_t num_desc,
+                                                uint32_t flags,
+                                                size_t* count_out) {
+    int32_t error;
+    struct smc_ret18 smc_ret;
+    uint64_t uuid[2];
+
+    DEBUG_ASSERT(count_out);
+    /* FF-A adds a flag to request count only so the rx buffer isn't acquired */
+    DEBUG_ASSERT((flags & FFA_PARTITION_INFO_GET_FLAG_RETURN_COUNT_ONLY) ||
+                 is_mutex_held(&ffa_rxtx_buffer_lock));
+
+    uuid_to_le64_pair(uuid_obj, uuid);
+
+    smc_ret = smc18(SMC_FC_FFA_PARTITION_INFO_GET, uuid[0] & 0xFFFFFFFFU,
+                    uuid[0] >> 32, uuid[1] & 0xFFFFFFFFU, uuid[1] >> 32, flags,
+                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    switch ((uint32_t)smc_ret.r0) {
+    case SMC_FC_FFA_SUCCESS:
+        /* FF-A 1.0 does not include descriptor size in the response */
+        if (num_desc > 0 && ffa_version > FFA_VERSION(1, 0)) {
+            /* If Bit[0] in flags is 0, r3 holds the size of each descriptor */
+            if ((uint32_t)smc_ret.r3 != sizeof(struct ffa_part_info_desc)) {
+                panic("Expected descriptor size (%zu) != size in response (%u)\n",
+                      sizeof(struct ffa_part_info_desc), (uint32_t)smc_ret.r3);
+            }
+        }
+        *count_out = (uint32_t)smc_ret.r2;
+        return NO_ERROR;
+    case SMC_FC_FFA_ERROR:
+        error = (int32_t)smc_ret.r2;
+        switch (error) {
+        case FFA_ERROR_BUSY:
+            return ERR_BUSY;
+        case FFA_ERROR_INVALID_PARAMETERS:
+            return ERR_INVALID_ARGS;
+        case FFA_ERROR_NO_MEMORY:
+            return ERR_NO_MEMORY;
+        case FFA_ERROR_DENIED:
+            return ERR_BAD_STATE;
+        case FFA_ERROR_NOT_SUPPORTED:
+            return ERR_NOT_SUPPORTED;
+        case FFA_ERROR_NOT_READY:
+            return ERR_NOT_READY;
+        default:
+            TRACEF("Unexpected FFA_ERROR: %x\n", error);
+            return ERR_NOT_VALID;
+        }
+    default:
+        return ERR_NOT_VALID;
+    }
+}
+
+status_t arm_ffa_partition_info_get_count(uuid_t uuid_obj, size_t* count_out) {
+    status_t res;
+    size_t num_desc = 0;
+    uint32_t flags = 0;
+    if (ffa_version == FFA_VERSION(1, 0)) {
+        /* FF-A version 1.0 acquires the rx buffer */
+        mutex_acquire(&ffa_rxtx_buffer_lock);
+    } else {
+        /* FF-A version 1.1 and later does not need rx buffer to get count */
+        flags |= FFA_PARTITION_INFO_GET_FLAG_RETURN_COUNT_ONLY;
+    }
+
+    res = arm_ffa_call_partition_info_get(uuid_obj, num_desc, flags, count_out);
+
+    if (ffa_version == FFA_VERSION(1, 0)) {
+        if (res != NO_ERROR) {
+            TRACEF("Call to PARTITION_INFO_GET failed, err = %d\n", res);
+            mutex_release(&ffa_rxtx_buffer_lock);
+            return res;
+        }
+        /* This also releases the rxtx buffer lock */
+        arm_ffa_rx_release();
+    }
+
+    return res;
+}
+
+status_t arm_ffa_partition_info_get_desc(uuid_t uuid_obj,
+                                         size_t num_desc,
+                                         struct ffa_part_info_desc* desc,
+                                         size_t* count_out) {
+    status_t res = NO_ERROR;
+    size_t count;
+    uint32_t flags = 0;
+
+    if (num_desc * sizeof(struct ffa_part_info_desc) > ffa_buf_size) {
+        return ERR_TOO_BIG;
+    }
+
+    if (!count_out || !desc) {
+        return ERR_INVALID_ARGS;
+    }
+
+    mutex_acquire(&ffa_rxtx_buffer_lock);
+
+    /* Clear the entire rx buffer */
+    memset(ffa_rx, 0, ffa_buf_size);
+
+    res = arm_ffa_call_partition_info_get(uuid_obj, num_desc, flags, &count);
+    /* On failure, only release rxtx lock; release buffer and lock otherwise */
+    if (res != NO_ERROR) {
+        TRACEF("Call to PARTITION_INFO_GET failed, err = %d\n", res);
+        mutex_release(&ffa_rxtx_buffer_lock);
+        return res;
+    }
+
+    /* Do we have enough space to store all descriptors returned by FFA? */
+    if (count > num_desc) {
+        res = ERR_NOT_ENOUGH_BUFFER;
+        goto err_not_enough_buffer;
+    }
+
+    *count_out = count; /* count is <= num_desc */
+    memcpy(desc, ffa_rx, count * sizeof(struct ffa_part_info_desc));
+
+err_not_enough_buffer:
+    /* This also releases the rxtx buffer lock */
+    arm_ffa_rx_release();
+    return res;
+}
+#endif
 
 static void arm_ffa_init(uint level) {
     status_t res;
