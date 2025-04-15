@@ -27,7 +27,7 @@
 #![no_std]
 
 use core::ffi::CStr;
-use libfdt::{Fdt, FdtNode};
+use libfdt::{Fdt, FdtError, FdtNode};
 use rust_support::{
     ipc::IPC_PORT_ALLOW_TA_CONNECT,
     ktipc::{ktipc_port_acl, uuid},
@@ -54,11 +54,12 @@ const KTIPC_PORT_ACL_ANY: &ktipc_port_acl = &ktipc_port_acl {
     extra_data: core::ptr::null(),
 };
 
-fn map_reserved_memory(reserved_mem: &FdtNode, name: &'static CStr, acl: &'static ktipc_port_acl) {
-    let node = reserved_mem
-        .next_compatible(name)
-        .expect("Could not get boot param node")
-        .expect("Could not get boot param node");
+fn map_reserved_memory(
+    reserved_mem: &FdtNode,
+    name: &'static CStr,
+    acl: &'static ktipc_port_acl,
+) -> Result<(), FdtError> {
+    let node = reserved_mem.next_compatible(name)?.ok_or(FdtError::NotFound)?;
     let mut reg_itr =
         node.reg().expect("Could not get reg address").expect("Could not get reg address");
     let reg = reg_itr.next().expect("Could not get reg address");
@@ -73,6 +74,7 @@ fn map_reserved_memory(reserved_mem: &FdtNode, name: &'static CStr, acl: &'stati
     if reg_itr.next().is_some() {
         log::warn!("Found unexpected address is reg node. Ignoring.");
     }
+    Ok(())
 }
 
 pub fn share_reserved_memory(fdt: &Fdt) {
@@ -89,6 +91,8 @@ pub fn share_reserved_memory(fdt: &Fdt) {
     ];
 
     for (name, acl) in boot_params {
-        map_reserved_memory(&reserved_mem, name, acl);
+        if map_reserved_memory(&reserved_mem, name, acl).is_err() {
+            log::error!("Failed to map {:?}.", name);
+        }
     }
 }
