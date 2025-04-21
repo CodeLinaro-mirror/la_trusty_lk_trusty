@@ -33,9 +33,9 @@ MODULE_SRCS += \
 MODULE_LIBRARY_DEPS += \
 	$(call FIND_CRATE,log) \
 	packages/modules/Virtualization/libs/libfdt \
-	trusty/user/base/lib/trusty-std \
-	trusty/user/desktop/test/data \
+	trusty/kernel/lib/dtb_service \
 	trusty/kernel/lib/dtb_service/rust \
-	trusty/kernel/lib/vmm_obj_service/rust \
+	trusty/kernel/platform/desktop/common/rust \
+	trusty/user/base/lib/trusty-std \
 
 include make/library.mk

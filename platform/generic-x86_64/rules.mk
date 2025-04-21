@@ -30,5 +30,6 @@ MODULE_DEPS += \
 	$(LOCAL_DIR)/rust \
 	dev/interrupt/x86_lapic \
 	dev/timer/x86_generic \
+	trusty/kernel/lib/dtb_service \
 
 include make/module.mk
