@@ -31,7 +31,7 @@ MODULE_SRCS += \
 MODULE_ADD_IMPLICIT_DEPS := false
 
 MODULE_DEPS := \
-	external/lk/lib/rust_support \
+	$(LKROOT)/lib/rust_support \
 	trusty/kernel/lib/extmem \
 	trusty/kernel/lib/sm \
 	trusty/user/base/lib/liballoc-rust \
