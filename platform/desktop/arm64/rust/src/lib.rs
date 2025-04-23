@@ -29,7 +29,7 @@
 use core::ffi::c_uint;
 use core::slice::from_raw_parts;
 use dtb_service::sys::{dtb_get, NO_ERROR};
-use platform_desktop_common::share_reserved_memory;
+use platform_desktop_common::share_reserved_memory_if_available;
 use rust_support::{init::lk_init_level, LK_INIT_HOOK};
 
 extern "C" fn platform_dtb_init_func(_level: c_uint) {
@@ -46,7 +46,7 @@ extern "C" fn platform_dtb_init_func(_level: c_uint) {
     let fdt = unsafe { from_raw_parts(fdt_ptr, fdt_size) };
 
     let fdt = libfdt::Fdt::from_slice(fdt).expect("Device tree should be valid");
-    share_reserved_memory(&fdt);
+    share_reserved_memory_if_available(&fdt);
 }
 
 LK_INIT_HOOK!(platform_dtb_init, platform_dtb_init_func, lk_init_level::LK_INIT_LEVEL_THREADING);
