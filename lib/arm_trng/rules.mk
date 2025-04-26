@@ -30,6 +30,7 @@ MODULE_SRCS += \
 
 MODULE_DEPS += \
 	trusty/kernel/lib/smc \
+	trusty/user/base/interface/smc \
 
 # Timeouts in milliseconds for the long wait warning and the printing
 ARM_TRNG_LONG_WAIT_MS ?= 1000
