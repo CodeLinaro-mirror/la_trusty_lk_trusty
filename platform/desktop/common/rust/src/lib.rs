@@ -77,11 +77,13 @@ fn map_reserved_memory(
     Ok(())
 }
 
-pub fn share_reserved_memory(fdt: &Fdt) {
-    let reserved_mem = fdt
-        .node(c"/reserved-memory")
-        .expect("Could not get reserved memory node")
-        .expect("Could not get reserved memory node");
+// TODO(b/413491839): Panic if these aren't available one protected mode is fully supported.
+pub fn share_reserved_memory_if_available(fdt: &Fdt) {
+    let reserved_mem = match fdt.node(c"/reserved-memory") {
+        Ok(Some(x)) => x,
+        Ok(None) => return log::error!("Reserved memory node not found"),
+        Err(e) => return log::error!("Error getting reserved memory node: {e}"),
+    };
 
     let boot_params = [
         (c"google,open-dice", KTIPC_PORT_ACL_ANY),

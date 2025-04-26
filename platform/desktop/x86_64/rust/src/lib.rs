@@ -29,7 +29,7 @@
 use dtb_boot_params::find_dtbs;
 
 use core::ffi::c_uint;
-use platform_desktop_common::share_reserved_memory;
+use platform_desktop_common::share_reserved_memory_if_available;
 use rust_support::{init::lk_init_level, LK_INIT_HOOK};
 
 extern "C" fn platform_dtb_init_func(_level: c_uint) {
@@ -39,7 +39,7 @@ extern "C" fn platform_dtb_init_func(_level: c_uint) {
         .expect("Device tree should be passed to VM")
         .expect("Device tree should be passed to VM");
     let fdt = libfdt::Fdt::from_slice(fdt.as_ref()).expect("Device tree should be valid");
-    share_reserved_memory(&fdt);
+    share_reserved_memory_if_available(&fdt);
 }
 
 LK_INIT_HOOK!(platform_dtb_init, platform_dtb_init_func, lk_init_level::LK_INIT_LEVEL_THREADING);
