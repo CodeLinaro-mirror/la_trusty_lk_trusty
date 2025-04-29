@@ -76,6 +76,10 @@ MODULE_DEPS += \
 MODULE_DEPS += \
 	dev/virtio/vsock-rust \
 
+# We include the ARM TRNG library here instead of trusty/device
+# because it should be available on all generic ARMv8 devices.
+MODULE_DEPS += trusty/kernel/lib/arm_trng
+
 GLOBAL_DEFINES += \
 	MEMBASE=$(MEMBASE) \
 	MEMSIZE=$(MEMSIZE) \
