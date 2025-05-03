@@ -106,6 +106,7 @@ MODULE_SRCS := \
 	$(LK_DIR)/lib/libc/eabi_unwind_stubs.c \
 	$(LK_DIR)/lib/libc/io_handle.c \
 	$(LK_DIR)/lib/libc/printf.c \
+	$(LK_DIR)/lib/libc/rand.c \
 	$(LK_DIR)/lib/libc/stdio.c \
 	$(LK_DIR)/lib/libc/strtol.c \
 	$(LK_DIR)/lib/libc/strtoll.c \
@@ -115,9 +116,6 @@ MODULE_SRCS += \
 	$(LIBC_TRUSTY_DIR)/locale_stubs.c \
 	$(LK_DIR)/lib/libc/atexit.c \
 	$(LK_DIR)/lib/libc/pure_virtual.cpp
-
-MODULE_DEPS += \
-	$(LK_DIR)/lib/libc/rand
 
 # These stubs are only needed because binder uses libutils which uses pthreads mutex directly
 MODULE_SRCS += \
