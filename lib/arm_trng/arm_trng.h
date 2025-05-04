@@ -28,7 +28,7 @@
  * (https://developer.arm.com/documentation/den0098/latest).
  */
 
-#include <lib/sm/smcall.h>
+#include <interface/smc/smc_def.h>
 
 #define SMC_TRNG_CURRENT_MAJOR_VERSION 1
 

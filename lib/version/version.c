@@ -44,5 +44,11 @@
 #define BUILDID_STR ""
 #endif
 
+#ifdef BUILDDATE
+#define BUILDDATE_STR TOSTRING(BUILDDATE)
+#else
+#define BUILDDATE_STR __TIME__ " " __DATE__
+#endif
+
 char lk_version[] = "Project: " VERSION_PROJECT ", " VERSION_STR BUILDID_STR
-                    "Built: " __TIME__ " " __DATE__;
+                    "Built: " BUILDDATE_STR;
