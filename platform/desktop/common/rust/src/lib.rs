@@ -26,8 +26,8 @@
 
 #![no_std]
 
-use core::ffi::CStr;
-use libfdt::{Fdt, FdtError, FdtNode};
+use dtb_service::map_reserved_memory;
+use libfdt::Fdt;
 use rust_support::{
     ipc::IPC_PORT_ALLOW_TA_CONNECT,
     ktipc::{ktipc_port_acl, uuid},
@@ -53,29 +53,6 @@ const KTIPC_PORT_ACL_ANY: &ktipc_port_acl = &ktipc_port_acl {
     uuids: core::ptr::null(),
     extra_data: core::ptr::null(),
 };
-
-fn map_reserved_memory(
-    reserved_mem: &FdtNode,
-    name: &'static CStr,
-    acl: &'static ktipc_port_acl,
-) -> Result<(), FdtError> {
-    let node = reserved_mem.next_compatible(name)?.ok_or(FdtError::NotFound)?;
-    let mut reg_itr =
-        node.reg().expect("Could not get reg address").expect("Could not get reg address");
-    let reg = reg_itr.next().expect("Could not get reg address");
-    vmm_obj_service_rust::share_sized_buffer(
-        reg.addr as *const u8,
-        reg.size.unwrap_or(0) as usize,
-        0,
-        name,
-        acl,
-    )
-    .expect("Could not share boot params");
-    if reg_itr.next().is_some() {
-        log::warn!("Found unexpected address is reg node. Ignoring.");
-    }
-    Ok(())
-}
 
 // TODO(b/413491839): Panic if these aren't available one protected mode is fully supported.
 pub fn share_reserved_memory_if_available(fdt: &Fdt) {
