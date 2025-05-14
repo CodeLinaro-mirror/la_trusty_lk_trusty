@@ -119,4 +119,11 @@ MODULE_DEPS += \
 MODULE_DEFINES += MMIO_GUARD_ENABLED=1
 endif
 
+MAP_RESERVED_MEM_FROM_DT ?= false
+ifeq (true,$(call TOBOOL,$(MAP_RESERVED_MEM_FROM_DT)))
+MODULE_DEPS += \
+	trusty/kernel/platform/generic-arm64/map_reserved_mem \
+
+endif
+
 include make/module.mk
