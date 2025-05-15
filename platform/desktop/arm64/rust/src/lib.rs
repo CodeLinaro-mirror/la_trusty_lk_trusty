@@ -27,25 +27,12 @@
 #![no_std]
 
 use core::ffi::c_uint;
-use core::slice::from_raw_parts;
-use dtb_service::sys::{dtb_get, NO_ERROR};
+use dtb_service::get_dtb;
 use platform_desktop_common::share_reserved_memory_if_available;
 use rust_support::{init::lk_init_level, LK_INIT_HOOK};
 
 extern "C" fn platform_dtb_init_func(_level: c_uint) {
-    let mut fdt_ptr: *const u8 = core::ptr::null_mut();
-    let mut fdt_size = 0usize;
-    // SAFETY: Neither pointer is retained by dtb_get. dbt_get does not read from *fdt_ptr.
-    let rc = unsafe { dtb_get(&mut fdt_ptr as *mut *const u8, &mut fdt_size) };
-    if rc != NO_ERROR as i32 || fdt_ptr.is_null() {
-        log::error!("Failed to get device tree (rc: {rc}, ptr: {fdt_ptr:p}, size: {fdt_size}).");
-        return;
-    }
-    // SAFETY: Outputs from dtb_get are defined to be static, read only, and span the size returned.
-    // fdt_ptr has already been checked for null.
-    let fdt = unsafe { from_raw_parts(fdt_ptr, fdt_size) };
-
-    let fdt = libfdt::Fdt::from_slice(fdt).expect("Device tree should be valid");
+    let fdt = get_dtb().expect("Device tree should be set and valid");
     share_reserved_memory_if_available(&fdt);
 }
 

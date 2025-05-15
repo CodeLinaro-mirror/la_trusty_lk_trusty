@@ -24,6 +24,10 @@ MODULE_CRATE_NAME := dtb_service
 MODULE_SDK_LIB_NAME := dtb_service-rust
 
 MODULE_LIBRARY_DEPS += \
+	$(call FIND_CRATE,log) \
+	$(call FIND_CRATE,thiserror) \
+	packages/modules/Virtualization/libs/libfdt \
+	trusty/kernel/lib/vmm_obj_service/rust \
 
 MODULE_BINDGEN_ALLOW_TYPES :=
 
