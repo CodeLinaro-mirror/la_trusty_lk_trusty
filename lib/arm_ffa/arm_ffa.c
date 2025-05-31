@@ -1594,10 +1594,13 @@ status_t arm_ffa_partition_info_get_count(uuid_t uuid_obj, size_t* count_out) {
     }
 
     res = arm_ffa_call_partition_info_get(uuid_obj, num_desc, flags, count_out);
+    if (res != NO_ERROR) {
+        TRACEF("Call to PARTITION_INFO_GET failed, err = %d\n", res);
+    }
+
 
     if (ffa_version == FFA_VERSION(1, 0)) {
         if (res != NO_ERROR) {
-            TRACEF("Call to PARTITION_INFO_GET failed, err = %d\n", res);
             mutex_release(&ffa_rxtx_buffer_lock);
             return res;
         }
