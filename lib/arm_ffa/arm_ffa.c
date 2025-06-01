@@ -577,7 +577,18 @@ struct smc_ret18 arm_ffa_call_error(enum ffa_error err) {
 }
 
 struct smc_ret18 arm_ffa_call_msg_wait(void) {
-    return smc8_ret18(SMC_FC_FFA_MSG_WAIT, 0, 0, 0, 0, 0, 0, 0);
+    ffa_msg_wait_flag32_t flags = 0;
+
+    if (ffa_version >= FFA_VERSION(1, 2)) {
+        /*
+         * For now, we always want to retain the RX buffer
+         * because we should have explicit release calls
+         * on all code paths
+         */
+        flags |= FFA_MSG_WAIT_FLAG_RETAIN_RX;
+    }
+
+    return smc8_ret18(SMC_FC_FFA_MSG_WAIT, 0, flags, 0, 0, 0, 0, 0);
 }
 
 struct smc_ret18 arm_ffa_msg_send_direct_resp(
