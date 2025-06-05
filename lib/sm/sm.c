@@ -45,7 +45,6 @@
 #define LOCAL_TRACE 0
 
 struct sm_std_call_state {
-    spin_lock_t lock;
     event_t event;
     struct smc32_args args;
     long ret;
@@ -222,11 +221,11 @@ static int __NO_RETURN sm_stdcall_loop(void* arg) {
                 arch_curr_cpu_num(), stdcallstate.args.smc_nr,
                 stdcallstate.args.params[0], stdcallstate.args.params[1],
                 stdcallstate.args.params[2], ret, ret);
-        spin_lock_save(&stdcallstate.lock, &state, SPIN_LOCK_FLAG_IRQ);
+        spin_lock_save(&sm_vm_lock, &state, SPIN_LOCK_FLAG_IRQ);
         stdcallstate.ret = ret;
         stdcallstate.done = true;
         event_unsignal(&stdcallstate.event);
-        spin_unlock_restore(&stdcallstate.lock, state, SPIN_LOCK_FLAG_IRQ);
+        spin_unlock_restore(&sm_vm_lock, state, SPIN_LOCK_FLAG_IRQ);
     }
 }
 
@@ -235,7 +234,7 @@ static long sm_queue_stdcall(struct smc32_args* args) {
     long ret;
     uint cpu = arch_curr_cpu_num();
 
-    spin_lock(&stdcallstate.lock);
+    spin_lock(&sm_vm_lock);
 
     if (stdcallstate.event.signaled || stdcallstate.done) {
         if (args->smc_nr == SMC_SC_RESTART_LAST &&
@@ -285,7 +284,7 @@ restart_stdcall:
     ret = 0;
 
 err:
-    spin_unlock(&stdcallstate.lock);
+    spin_unlock(&sm_vm_lock);
 
     return ret;
 }
@@ -1031,7 +1030,7 @@ static void sm_irq_return_ns(void) {
 
     cpu = arch_curr_cpu_num();
 
-    spin_lock(&stdcallstate.lock); /* TODO: remove? */
+    spin_lock(&sm_vm_lock); /* TODO: remove? */
     LTRACEF_LEVEL(2, "got irq on cpu %d, stdcallcpu %d\n", cpu,
                   stdcallstate.active_cpu);
     if (stdcallstate.active_cpu == cpu) {
@@ -1042,7 +1041,7 @@ static void sm_irq_return_ns(void) {
         ret = SM_ERR_NOP_INTERRUPTED;
     }
     LTRACEF_LEVEL(2, "got irq on cpu %d, return %ld\n", cpu, ret);
-    spin_unlock(&stdcallstate.lock);
+    spin_unlock(&sm_vm_lock);
     sm_return_and_wait_for_next_stdcall(ret, cpu);
 }
 
@@ -1072,7 +1071,7 @@ static long sm_get_stdcall_ret(ext_mem_obj_id_t client_id) {
     long ret;
     uint cpu = arch_curr_cpu_num();
 
-    spin_lock(&stdcallstate.lock);
+    spin_lock(&sm_vm_lock);
 
     if (!sm_use_ffa && stdcallstate.active_cpu != (int)cpu) {
         dprintf(CRITICAL, "%s: stdcallcpu, a%d != curr-cpu %d, l%d, i%d\n",
@@ -1106,7 +1105,7 @@ static long sm_get_stdcall_ret(ext_mem_obj_id_t client_id) {
                 cpu, stdcallstate.initial_cpu, stdcallstate.restart_count, ret);
     }
 err:
-    spin_unlock(&stdcallstate.lock);
+    spin_unlock(&sm_vm_lock);
 
     return ret;
 }
