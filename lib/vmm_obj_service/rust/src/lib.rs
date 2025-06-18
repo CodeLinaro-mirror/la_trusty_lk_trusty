@@ -79,7 +79,7 @@ impl VmmObj {
         // SAFETY: Move page_array since we're aliasing it's pointer and want to prevent anyone
         // else from accessing it. This also ensures that underlying memory remains allocated for
         // the lifetime of VmmObj.
-        unsafe { (*slice.as_mut_ptr()).page_array = page_array };
+        unsafe { (&raw mut (*slice.as_mut_ptr()).page_array).write(page_array) };
         // SAFETY: The object has been initialized by the two operations above.
         let mut slice = unsafe { slice.assume_init() };
         // SAFETY: ptr allocated by the vmm service. slice has been default initialized above and
