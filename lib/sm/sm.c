@@ -497,11 +497,12 @@ err_no_vm:
     return ret;
 }
 
-status_t sm_vm_get(ext_mem_obj_id_t client_id,
-                   struct obj_ref* ref,
-                   struct sm_vm** out_vm) {
-    spin_lock_saved_state_t state;
+status_t sm_vm_get_locked(ext_mem_obj_id_t client_id,
+                          struct obj_ref* ref,
+                          struct sm_vm** out_vm) {
     struct sm_vm* vm;
+
+    DEBUG_ASSERT(spin_lock_held(&sm_vm_lock));
 
     if (!ref) {
         return ERR_INVALID_ARGS;
@@ -513,21 +514,31 @@ status_t sm_vm_get(ext_mem_obj_id_t client_id,
         return ERR_INVALID_ARGS;
     }
 
-    spin_lock_irqsave(&sm_vm_lock, state);
     sm_vm_add_compat_vm_locked(client_id);
 
     vm = bst_search_key_type(&sm_vm_tree, &client_id, sm_vm_compare_key,
                              struct sm_vm, node);
     if (!vm) {
-        spin_unlock_irqrestore(&sm_vm_lock, state);
         return ERR_NOT_FOUND;
     }
 
     obj_add_ref(&vm->refobj, ref);
     *out_vm = vm;
-    spin_unlock_irqrestore(&sm_vm_lock, state);
 
     return NO_ERROR;
+}
+
+status_t sm_vm_get(ext_mem_obj_id_t client_id,
+                   struct obj_ref* ref,
+                   struct sm_vm** out_vm) {
+    spin_lock_saved_state_t state;
+    status_t ret;
+
+    spin_lock_irqsave(&sm_vm_lock, state);
+    ret = sm_vm_get_locked(client_id, ref, out_vm);
+    spin_unlock_irqrestore(&sm_vm_lock, state);
+
+    return ret;
 }
 
 void sm_vm_add_ref(struct sm_vm* vm, struct obj_ref* ref) {
@@ -542,14 +553,12 @@ void sm_vm_add_ref(struct sm_vm* vm, struct obj_ref* ref) {
     spin_unlock_irqrestore(&sm_vm_lock, state);
 }
 
-void sm_vm_del_ref(struct sm_vm* vm, struct obj_ref* ref) {
-    spin_lock_saved_state_t state;
-
+void sm_vm_del_ref_locked(struct sm_vm* vm, struct obj_ref* ref) {
     DEBUG_ASSERT(vm);
     DEBUG_ASSERT(ref);
     DEBUG_ASSERT(obj_ref_active(ref));
+    DEBUG_ASSERT(spin_lock_held(&sm_vm_lock));
 
-    spin_lock_irqsave(&sm_vm_lock, state);
     obj_del_ref(&vm->refobj, ref, NULL);
 
     if (obj_has_only_ref(&vm->refobj, &vm->self_ref) &&
@@ -560,6 +569,13 @@ void sm_vm_del_ref(struct sm_vm* vm, struct obj_ref* ref) {
          */
         event_signal(&sm_vm_event, false);
     }
+}
+
+void sm_vm_del_ref(struct sm_vm* vm, struct obj_ref* ref) {
+    spin_lock_saved_state_t state;
+
+    spin_lock_irqsave(&sm_vm_lock, state);
+    sm_vm_del_ref_locked(vm, ref);
     spin_unlock_irqrestore(&sm_vm_lock, state);
 }
 
