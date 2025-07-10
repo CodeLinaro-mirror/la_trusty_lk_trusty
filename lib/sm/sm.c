@@ -496,9 +496,9 @@ err_no_vm:
     return ret;
 }
 
-status_t sm_vm_get_locked(ext_mem_obj_id_t client_id,
-                          struct obj_ref* ref,
-                          struct sm_vm** out_vm) {
+static status_t sm_vm_get_locked(ext_mem_obj_id_t client_id,
+                                 struct obj_ref* ref,
+                                 struct sm_vm** out_vm) {
     struct sm_vm* vm;
 
     DEBUG_ASSERT(spin_lock_held(&sm_vm_lock));
@@ -552,7 +552,7 @@ void sm_vm_add_ref(struct sm_vm* vm, struct obj_ref* ref) {
     spin_unlock_irqrestore(&sm_vm_lock, state);
 }
 
-void sm_vm_del_ref_locked(struct sm_vm* vm, struct obj_ref* ref) {
+static void sm_vm_del_ref_locked(struct sm_vm* vm, struct obj_ref* ref) {
     DEBUG_ASSERT(vm);
     DEBUG_ASSERT(ref);
     DEBUG_ASSERT(obj_ref_active(ref));
