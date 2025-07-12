@@ -45,6 +45,7 @@
 struct memlog {
     struct log_rb* rb;
     size_t rb_sz;
+    uint32_t last_notify_put;
 
     ext_mem_client_id_t client_id;
     ext_mem_obj_id_t buf_id;
@@ -128,6 +129,36 @@ static void memlog_commit(struct memlog* log) {
     log->rb->put = log->rb->alloc;
 
     spin_unlock_restore(&log_lock, state, LOG_LOCK_FLAGS);
+}
+
+void sm_memlog_notify_clients(bool raise_doorbell) {
+    struct memlog* log;
+    bool needs_notify = false;
+    spin_lock_saved_state_t state;
+
+    spin_lock_save(&log_lock, &state, LOG_LOCK_FLAGS);
+    list_for_every_entry(&log_list, log, struct memlog, entry) {
+        if (log->last_notify_put != log->rb->put) {
+            log->last_notify_put = log->rb->put;
+            needs_notify = true;
+        }
+    }
+    spin_unlock_restore(&log_lock, state, LOG_LOCK_FLAGS);
+
+    /*
+     * TODO: there are a few ways to improve this later:
+     * * Instead of ringing the doorbell IRQ that brings us back to Trusty,
+     *   we could use a separate interrupt that just notifies the host to
+     *   check the log ring buffers.
+     * * We should switch to notifications, which provides its own signaling
+     *   mechanisms in the Schedule Receiver Interrupt and notifications
+     *   themselves.
+     * * If a write would cause the buffer to overflow, we could notify and wait
+     *   for the consumer instead so we avoid dropping messages.
+     */
+    if (needs_notify && raise_doorbell) {
+        sm_intc_raise_doorbell_irq();
+    }
 }
 
 static status_t map_rb(ext_mem_client_id_t client_id,

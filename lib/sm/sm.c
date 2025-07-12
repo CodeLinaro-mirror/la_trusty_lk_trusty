@@ -835,6 +835,10 @@ static int __NO_RETURN sm_vm_notifier_loop(void* arg) {
 }
 
 #if LIB_SM_WITH_FFA_LOOP
+__WEAK void sm_memlog_notify_clients(bool raise_doorbell) {
+    /* Do nothing if lib/memlog is not included */
+}
+
 static void sm_ffa_loop(long ret, struct smc32_args* args) {
     struct smc_ret18 regs = {0};
     uint64_t extended_args[ARM_FFA_MSG_EXTENDED_ARGS_COUNT];
@@ -856,6 +860,11 @@ static void sm_ffa_loop(long ret, struct smc32_args* args) {
          * give us more cycles if it's anything other than IDLE
          */
         LTRACEF_LEVEL(5, "Calling FFA_MSG_WAIT (%ld)\n", ret);
+        /*
+         * Update the memlog notification state without raising the doorbell
+         * because trusty_log_call_notify will check the log in the host anyway
+         */
+        sm_memlog_notify_clients(false);
         regs = arm_ffa_call_msg_wait();
     }
 
@@ -878,6 +887,7 @@ static void sm_ffa_loop(long ret, struct smc32_args* args) {
             }
 
             LTRACEF_LEVEL(5, "Calling FFA_MSG_SEND_DIRECT_RESP (%ld)\n", ret);
+            sm_memlog_notify_clients(true);
             regs = arm_ffa_msg_send_direct_resp(&regs, (ulong)ret, 0, 0, 0, 0);
             break;
 
@@ -902,6 +912,7 @@ static void sm_ffa_loop(long ret, struct smc32_args* args) {
             }
 
             LTRACEF_LEVEL(5, "Calling FFA_MSG_SEND_DIRECT_RESP2 (%ld)\n", ret);
+            sm_memlog_notify_clients(true);
             /*
              * copy req2_params into a fresh buffer `args` since the former can
              * be overwritten at any time by the callee.
