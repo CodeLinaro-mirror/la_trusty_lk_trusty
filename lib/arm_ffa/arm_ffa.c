@@ -1679,4 +1679,8 @@ static void arm_ffa_init(uint level) {
     }
 }
 
+// TODO b/379677575 - Support for the SMCs issued by this init hook has not yet
+// landed for pKVM in the android16-6.12 kernel.
+#if !TRUSTY_VM_GUEST
 LK_INIT_HOOK(arm_ffa_init, arm_ffa_init, LK_INIT_LEVEL_PLATFORM - 2);
+#endif
