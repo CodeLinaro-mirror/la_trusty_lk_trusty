@@ -233,4 +233,14 @@ void sm_vm_del_ref(struct sm_vm* vm, struct obj_ref* ref);
  */
 ext_mem_client_id_t sm_vm_get_id(struct sm_vm* vm);
 
+/**
+ * sm_memlog_notify_clients() - Notify all memlog clients of new data.
+ * @raise_doorbell: Whether to raise the doorbell IRQ. If %false, the function
+ *                  will only check and update its internal state.
+ *
+ * Notifies all memlog clients that there might be new log data to process,
+ * if there is any.
+ */
+void sm_memlog_notify_clients(bool raise_doorbell);
+
 #endif /* __SM_H */
