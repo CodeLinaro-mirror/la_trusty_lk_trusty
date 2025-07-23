@@ -26,7 +26,6 @@
 use crate::sys::ext_mem_client_id_t;
 use crate::sys::ext_mem_get_obj_size;
 use crate::sys::ext_mem_get_vmm_obj;
-use crate::sys::ext_mem_obj_id_t;
 use crate::sys::ext_mem_obj_set_match_tag;
 
 use rust_support::lk_obj_ref_init;
@@ -46,6 +45,9 @@ use core::mem::zeroed;
 use core::mem::ManuallyDrop;
 use core::ptr::null_mut;
 use core::ptr::NonNull;
+
+// Export ext_mem_obj_id_t since the sm module's rust bindings rely on it
+pub use crate::sys::ext_mem_obj_id_t;
 
 mod sys {
     #![allow(non_camel_case_types)]
