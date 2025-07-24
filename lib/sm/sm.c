@@ -44,8 +44,38 @@
 
 #define LOCAL_TRACE 0
 
-struct sm_std_call_state {
+struct sm_std_call_global_state {
     event_t event;
+    /*
+     * Queue of VMs with pending stdcalls to run.
+     * A VM can be in one of the following states:
+     *
+     * * In the queue
+     *    Its stdcall is either running or queued to run later.
+     *    Once that happens, the stdcall thread will dequeue the VM and set its
+     *    stdcall_done flag. The VM is not safe to destroy while in the queue.
+     *
+     * * Out of the queue and stdcall_done==true
+     *    The queued stdcall has completed and the VM needs to use
+     *    GET_STDCALL_RET to retrieve its result. If the VM is destroyed,
+     *    the result is discarded under the assumption that the VM is not
+     *    running anymore.
+     *
+     * * Out of the queue and stdcall_done==false
+     *    The VM does not have any pending stdcall queued in Trusty.
+     */
+    struct list_node vm_queue;
+    /*
+     * A list of all VMs with active_cpu != 1
+     */
+    struct list_node active_vms;
+};
+
+/* Per-VM stdcall state */
+struct sm_std_call_vm_state {
+    struct list_node queue_node;
+    struct list_node active_node;
+    struct obj_ref self_ref;
     struct smc32_args args;
     long ret;
     bool done;
@@ -89,6 +119,7 @@ struct sm_vm {
     struct list_node notifiers;
     struct obj refobj;
     struct obj_ref self_ref;
+    struct sm_std_call_vm_state stdcall;
 };
 
 /*
@@ -121,6 +152,14 @@ static struct sm_vm sm_vm_compat_vm = {
         .client_id = 0,
         .notifiers = LIST_INITIAL_VALUE(sm_vm_compat_vm.notifiers),
         .self_ref = OBJ_REF_INITIAL_VALUE(sm_vm_compat_vm.self_ref),
+        .stdcall = {
+            .queue_node = LIST_INITIAL_CLEARED_VALUE,
+            .active_node = LIST_INITIAL_CLEARED_VALUE,
+            .self_ref = OBJ_REF_INITIAL_VALUE(sm_vm_compat_vm.stdcall.self_ref),
+            .active_cpu = -1,
+            .initial_cpu = -1,
+            .last_cpu = -1,
+        },
 };
 
 static event_t nsirqevent[SMP_MAX_CPUS];
@@ -128,18 +167,21 @@ static thread_t* nsirqthreads[SMP_MAX_CPUS];
 static thread_t* nsidlethreads[SMP_MAX_CPUS];
 static thread_t* stdcallthread;
 static bool irq_thread_ready[SMP_MAX_CPUS];
-struct sm_std_call_state stdcallstate = {
+struct sm_std_call_global_state stdcallstate = {
         .event = EVENT_INITIAL_VALUE(stdcallstate.event, 0, 0),
-        .active_cpu = -1,
-        .initial_cpu = -1,
-        .last_cpu = -1,
+        .vm_queue = LIST_INITIAL_VALUE(stdcallstate.vm_queue),
+        .active_vms = LIST_INITIAL_VALUE(stdcallstate.active_vms),
 };
 
 extern smc32_handler_t sm_stdcall_table[];
 extern smc32_handler_t sm_nopcall_table[];
 extern smc32_handler_t sm_fastcall_table[];
 
-static long sm_get_stdcall_ret(ext_mem_obj_id_t);
+static long sm_get_stdcall_ret_locked(struct sm_vm* vm);
+static status_t sm_vm_get_locked(ext_mem_obj_id_t client_id,
+                                 struct obj_ref* ref,
+                                 struct sm_vm** out_vm);
+static void sm_vm_del_ref_locked(struct sm_vm* vm, struct obj_ref* ref);
 
 long smc_sm_api_version(struct smc32_args* args) {
     uint32_t api_version = args->params[0];
@@ -205,25 +247,47 @@ bool sm_check_and_lock_api_version(uint32_t version_wanted) {
 static int __NO_RETURN sm_stdcall_loop(void* arg) {
     long ret;
     spin_lock_saved_state_t state;
+    struct sm_vm* vm;
 
     while (true) {
         LTRACEF("cpu %d, wait for stdcall\n", arch_curr_cpu_num());
         event_wait(&stdcallstate.event);
 
-        /* Dispatch 'standard call' handler */
-        LTRACEF("cpu %d, got stdcall: 0x%x, 0x%x, 0x%x, 0x%x\n",
-                arch_curr_cpu_num(), stdcallstate.args.smc_nr,
-                stdcallstate.args.params[0], stdcallstate.args.params[1],
-                stdcallstate.args.params[2]);
-        ret = sm_stdcall_table[SMC_ENTITY(stdcallstate.args.smc_nr)](
-                &stdcallstate.args);
-        LTRACEF("cpu %d, stdcall(0x%x, 0x%x, 0x%x, 0x%x) returned 0x%lx (%ld)\n",
-                arch_curr_cpu_num(), stdcallstate.args.smc_nr,
-                stdcallstate.args.params[0], stdcallstate.args.params[1],
-                stdcallstate.args.params[2], ret, ret);
         spin_lock_save(&sm_vm_lock, &state, SPIN_LOCK_FLAG_IRQ);
-        stdcallstate.ret = ret;
-        stdcallstate.done = true;
+        while ((vm = list_peek_head_type(&stdcallstate.vm_queue, struct sm_vm,
+                                         stdcall.queue_node))) {
+            /*
+             * vm->stdcall.self_ref is holding an active reference
+             * to the VM, so there is no risk that the VM will get
+             * deleted before the stdcall completes. We delete that
+             * self-reference at the end of the loop below.
+             *
+             * The only fields of the VM structure we access without
+             * holding the spin lock below are in vm->stdcall.args,
+             * which should be safe to read because the arguments only
+             * get written once in sm_queue_stdcall before queuing the
+             * stdcall. Once we get here, the arguments should be fixed.
+             */
+            spin_unlock_restore(&sm_vm_lock, state, SPIN_LOCK_FLAG_IRQ);
+
+            /* Dispatch 'standard call' handler */
+            LTRACEF("cpu %d, got stdcall: 0x%x, 0x%x, 0x%x, 0x%x\n",
+                    arch_curr_cpu_num(), vm->stdcall.args.smc_nr,
+                    vm->stdcall.args.params[0], vm->stdcall.args.params[1],
+                    vm->stdcall.args.params[2]);
+            ret = sm_stdcall_table[SMC_ENTITY(vm->stdcall.args.smc_nr)](
+                    &vm->stdcall.args);
+            LTRACEF("cpu %d, stdcall(0x%x, 0x%x, 0x%x, 0x%x) returned 0x%lx (%ld)\n",
+                    arch_curr_cpu_num(), vm->stdcall.args.smc_nr,
+                    vm->stdcall.args.params[0], vm->stdcall.args.params[1],
+                    vm->stdcall.args.params[2], ret, ret);
+
+            spin_lock_save(&sm_vm_lock, &state, SPIN_LOCK_FLAG_IRQ);
+            vm->stdcall.ret = ret;
+            vm->stdcall.done = true;
+            list_delete(&vm->stdcall.queue_node);
+            sm_vm_del_ref_locked(vm, &vm->stdcall.self_ref);
+        }
         event_unsignal(&stdcallstate.event);
         spin_unlock_restore(&sm_vm_lock, state, SPIN_LOCK_FLAG_IRQ);
     }
@@ -233,25 +297,26 @@ static int __NO_RETURN sm_stdcall_loop(void* arg) {
 static long sm_queue_stdcall(struct smc32_args* args) {
     long ret;
     uint cpu = arch_curr_cpu_num();
+    struct sm_vm* vm = NULL;
+    struct obj_ref vm_ref = OBJ_REF_INITIAL_VALUE(vm_ref);
 
     spin_lock(&sm_vm_lock);
+    ret = sm_vm_get_locked(args->client_id, &vm_ref, &vm);
+    if (ret) {
+        dprintf(CRITICAL, "%s: could not get VM %" PRIx64 " (%ld)\n",
+                __func__, args->client_id, ret);
+        goto err;
+    }
 
-    if (stdcallstate.event.signaled || stdcallstate.done) {
-        if (args->smc_nr == SMC_SC_RESTART_LAST &&
-            stdcallstate.args.client_id != args->client_id) {
-            dprintf(CRITICAL,
-                    "%s: cpu %d, unexpected restart, "
-                    "client %" PRIx64 " != %" PRIx64 "\n",
-                    __func__, cpu, stdcallstate.args.client_id,
-                    args->client_id);
-            ret = SM_ERR_UNEXPECTED_RESTART;
-            goto err;
-        } else if (args->smc_nr == SMC_SC_RESTART_LAST &&
-                   stdcallstate.active_cpu == -1) {
-            stdcallstate.restart_count++;
-            LTRACEF_LEVEL(3, "cpu %d, restart std call, restart_count %d\n",
-                          cpu, stdcallstate.restart_count);
-            goto restart_stdcall;
+    if (list_in_list(&vm->stdcall.queue_node) || vm->stdcall.done) {
+        if (args->smc_nr == SMC_SC_RESTART_LAST) {
+            DEBUG_ASSERT(vm->stdcall.args.client_id == args->client_id);
+            if (vm->stdcall.active_cpu == -1) {
+                vm->stdcall.restart_count++;
+                LTRACEF_LEVEL(3, "cpu %d, restart std call, restart_count %d\n",
+                              cpu, vm->stdcall.restart_count);
+                goto restart_stdcall;
+            }
         }
         dprintf(CRITICAL, "%s: cpu %d, std call busy\n", __func__, cpu);
         ret = SM_ERR_BUSY;
@@ -267,23 +332,29 @@ static long sm_queue_stdcall(struct smc32_args* args) {
     }
 
     LTRACEF("cpu %d, queue std call 0x%x\n", cpu, args->smc_nr);
-    stdcallstate.initial_cpu = cpu;
-    stdcallstate.ret = SM_ERR_INTERNAL_FAILURE;
-    stdcallstate.args = *args;
-    stdcallstate.restart_count = 0;
+    list_add_tail(&stdcallstate.vm_queue, &vm->stdcall.queue_node);
+    obj_ref_transfer(&vm->stdcall.self_ref, &vm_ref);
+    vm->stdcall.initial_cpu = cpu;
+    vm->stdcall.ret = SM_ERR_INTERNAL_FAILURE;
+    vm->stdcall.args = *args;
+    vm->stdcall.restart_count = 0;
     event_signal(&stdcallstate.event, false);
 
 restart_stdcall:
     if (!sm_use_ffa) {
         /*
          * On FF-A, we do not keep track of the active CPU since
-         * get_stdcall_ret is called by a separate direct message.
+         * get_stdcall_ret_locked is called by a separate direct message.
          */
-        stdcallstate.active_cpu = cpu;
+        vm->stdcall.active_cpu = cpu;
+        list_add_tail(&stdcallstate.active_vms, &vm->stdcall.active_node);
     }
     ret = 0;
 
 err:
+    if (obj_ref_active(&vm_ref)) {
+        sm_vm_del_ref_locked(vm, &vm_ref);
+    }
     spin_unlock(&sm_vm_lock);
 
     return ret;
@@ -294,6 +365,8 @@ static long sm_ffa_handle_direct_req(long ret, struct smc_ret18* regs) {
     struct smc32_args args;
     uint16_t client_id = (regs->r1 >> 16) & 0xFFFFU;
     uint cpu = arch_curr_cpu_num();
+    struct sm_vm* vm;
+    struct obj_ref vm_ref;
 
     switch (regs->r3) {
     case TRUSTY_FFA_MSG_RUN_FASTCALL:
@@ -337,7 +410,17 @@ static long sm_ffa_handle_direct_req(long ret, struct smc_ret18* regs) {
         return ret;
 
     case TRUSTY_FFA_MSG_GET_STDCALL_RET:
-        return sm_get_stdcall_ret((ext_mem_obj_id_t)client_id);
+        spin_lock(&sm_vm_lock);
+        ret = sm_vm_get_locked(client_id, &vm_ref, &vm);
+        if (ret) {
+            dprintf(CRITICAL, "%s: could not get VM %" PRIx16 " (%ld)\n",
+                    __func__, client_id, ret);
+        } else {
+            ret = sm_get_stdcall_ret_locked(vm);
+            sm_vm_del_ref_locked(vm, &vm_ref);
+        }
+        spin_unlock(&sm_vm_lock);
+        return ret;
 
     case TRUSTY_FFA_MSG_RUN_NOPCALL:
         args.smc_nr = SMC_SC_NOP;
@@ -407,6 +490,10 @@ static void sm_vm_add_compat_vm_locked(ext_mem_client_id_t client_id) {
 
     sm_vm_compat_vm.client_id = client_id;
     obj_init(&sm_vm_compat_vm.refobj, &sm_vm_compat_vm.self_ref);
+    DEBUG_ASSERT(!obj_ref_active(&sm_vm_compat_vm.stdcall.self_ref));
+    DEBUG_ASSERT(sm_vm_compat_vm.stdcall.active_cpu == -1);
+    sm_vm_compat_vm.stdcall.initial_cpu = -1;
+    sm_vm_compat_vm.stdcall.last_cpu = -1;
     if (!bst_insert(&sm_vm_tree, &sm_vm_compat_vm.node, sm_vm_compare)) {
         panic("failed to insert compatibility VM\n");
     }
@@ -749,6 +836,10 @@ static int __NO_RETURN sm_vm_notifier_loop(void* arg) {
             vm->client_id = vm_id;
             list_initialize(&vm->notifiers);
             obj_init(&vm->refobj, &vm->self_ref);
+            obj_ref_init(&vm->stdcall.self_ref);
+            vm->stdcall.active_cpu = -1;
+            vm->stdcall.initial_cpu = -1;
+            vm->stdcall.last_cpu = -1;
 
             spin_lock_irqsave(&sm_vm_lock, state);
             sm_vm_to_create = -1;
@@ -1035,18 +1126,38 @@ static enum handler_return sm_return_and_wait_for_next_stdcall(long ret,
     return sm_intc_enable_interrupts();
 }
 
+static struct sm_vm* sm_vm_find_by_stdcall_active_cpu_locked(int cpu) {
+    struct sm_vm* vm;
+
+    DEBUG_ASSERT(spin_lock_held(&sm_vm_lock));
+
+    list_for_every_entry(&stdcallstate.active_vms, vm, struct sm_vm,
+                         stdcall.active_node) {
+        if (vm->stdcall.active_cpu == cpu) {
+            return vm;
+        }
+    }
+
+    return NULL;
+}
+
 static void sm_irq_return_ns(void) {
     long ret;
     int cpu;
+    struct sm_vm* vm;
 
     cpu = arch_curr_cpu_num();
 
     spin_lock(&sm_vm_lock); /* TODO: remove? */
+    vm = sm_vm_find_by_stdcall_active_cpu_locked(cpu);
     LTRACEF_LEVEL(2, "got irq on cpu %d, stdcallcpu %d\n", cpu,
-                  stdcallstate.active_cpu);
-    if (stdcallstate.active_cpu == cpu) {
-        stdcallstate.last_cpu = stdcallstate.active_cpu;
-        stdcallstate.active_cpu = -1;
+                  vm ? vm->stdcall.active_cpu : -1);
+    if (vm) {
+        vm->stdcall.last_cpu = vm->stdcall.active_cpu;
+        vm->stdcall.active_cpu = -1;
+        if (list_in_list(&vm->stdcall.active_node)) {
+            list_delete(&vm->stdcall.active_node);
+        }
         ret = SM_ERR_INTERRUPTED;
     } else {
         ret = SM_ERR_NOP_INTERRUPTED;
@@ -1077,53 +1188,54 @@ static int __NO_RETURN sm_irq_loop(void* arg) {
     }
 }
 
-/* must be called with irqs disabled */
-static long sm_get_stdcall_ret(ext_mem_obj_id_t client_id) {
+/* must be called with irqs disabled and sm_vm_lock held */
+static long sm_get_stdcall_ret_locked(struct sm_vm* vm) {
     long ret;
     uint cpu = arch_curr_cpu_num();
 
-    spin_lock(&sm_vm_lock);
+    DEBUG_ASSERT(spin_lock_held(&sm_vm_lock));
 
-    if (!sm_use_ffa && stdcallstate.active_cpu != (int)cpu) {
+    if (!sm_use_ffa && vm->stdcall.active_cpu != (int)cpu) {
         dprintf(CRITICAL, "%s: stdcallcpu, a%d != curr-cpu %d, l%d, i%d\n",
-                __func__, stdcallstate.active_cpu, cpu, stdcallstate.last_cpu,
-                stdcallstate.initial_cpu);
+                __func__, vm->stdcall.active_cpu, cpu, vm->stdcall.last_cpu,
+                vm->stdcall.initial_cpu);
         ret = SM_ERR_INTERNAL_FAILURE;
         goto err;
     }
-    if (stdcallstate.args.client_id != client_id) {
-        dprintf(CRITICAL, "%s: stdcallcpu, client %" PRIx64 " != %" PRIx64 "\n",
-                __func__, stdcallstate.args.client_id, client_id);
+    if (!list_in_list(&vm->stdcall.queue_node) && !vm->stdcall.done) {
+        dprintf(CRITICAL, "%s: stdcall bad state: neither queued nor done\n",
+                __func__);
         ret = SM_ERR_NOT_ALLOWED;
         goto err;
     }
-    stdcallstate.last_cpu = (int)cpu;
-    stdcallstate.active_cpu = -1;
+    vm->stdcall.last_cpu = (int)cpu;
+    vm->stdcall.active_cpu = -1;
+    if (list_in_list(&vm->stdcall.active_node)) {
+        list_delete(&vm->stdcall.active_node);
+    }
 
-    if (stdcallstate.done) {
-        stdcallstate.done = false;
-        ret = stdcallstate.ret;
+    if (vm->stdcall.done) {
+        vm->stdcall.done = false;
+        ret = vm->stdcall.ret;
         LTRACEF("cpu %d, return stdcall result, %ld, initial cpu %d\n", cpu,
-                stdcallstate.ret, stdcallstate.initial_cpu);
+                vm->stdcall.ret, vm->stdcall.initial_cpu);
     } else {
         if (sm_check_and_lock_api_version(TRUSTY_API_VERSION_SMP))
             ret = SM_ERR_CPU_IDLE; /* ns using smp api */
-        else if (stdcallstate.restart_count)
+        else if (vm->stdcall.restart_count)
             ret = SM_ERR_BUSY;
         else
             ret = SM_ERR_INTERRUPTED;
         LTRACEF("cpu %d, initial cpu %d, restart_count %d, std call not finished, return %ld\n",
-                cpu, stdcallstate.initial_cpu, stdcallstate.restart_count, ret);
+                cpu, vm->stdcall.initial_cpu, vm->stdcall.restart_count, ret);
     }
 err:
-    spin_unlock(&sm_vm_lock);
-
     return ret;
 }
 
 static uint enter_smcall_critical_section(void) {
     /*
-     * Disable interrupts so stdcallstate.active_cpu does not
+     * Disable interrupts so vm->stdcall.active_cpu does not
      * change to or from this cpu after checking it in the critical
      * section.
      */
@@ -1132,11 +1244,14 @@ static uint enter_smcall_critical_section(void) {
     /* Switch to sm-stdcall if sm_queue_stdcall woke it up */
     thread_yield();
 
+    spin_lock(&sm_vm_lock);
     return arch_curr_cpu_num();
 }
 
 static void exit_smcall_critical_section(long ret, uint cpu) {
     enum handler_return resched;
+
+    spin_unlock(&sm_vm_lock);
 
     resched = sm_return_and_wait_for_next_stdcall(ret, cpu);
     if (resched == INT_RESCHEDULE)
@@ -1149,14 +1264,16 @@ static void exit_smcall_critical_section(long ret, uint cpu) {
 static int sm_wait_for_smcall(void* arg) {
     int cpu;
     long ret = 0;
+    struct sm_vm* vm;
 
     LTRACEF("wait for stdcalls, on cpu %d\n", arch_curr_cpu_num());
 
     while (true) {
         cpu = enter_smcall_critical_section();
 
-        if (cpu == stdcallstate.active_cpu)
-            ret = sm_get_stdcall_ret(stdcallstate.args.client_id);
+        vm = sm_vm_find_by_stdcall_active_cpu_locked(cpu);
+        if (vm)
+            ret = sm_get_stdcall_ret_locked(vm);
         else
             ret = SM_ERR_NOP_DONE;
 
