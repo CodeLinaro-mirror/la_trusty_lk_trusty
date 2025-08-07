@@ -31,7 +31,7 @@ use core::fmt::Debug;
 use core::fmt::Formatter;
 use core::mem::ManuallyDrop;
 use extmem::ext_mem_obj_id_t;
-use rust_support::container_of_mut;
+use rust_support::container_of;
 use rust_support::list_node;
 use rust_support::status_t;
 use rust_support::Error;
@@ -55,7 +55,7 @@ pub fn intc_raise_doorbell_irq() {
 }
 
 // Use repr(C) to ensure its layout is consistent between compilations to allow using
-// container_of_mut to cast from sm_vm_notifier pointers to VmNotifierInner pointers.
+// container_of to cast from sm_vm_notifier pointers to VmNotifierInner pointers.
 #[repr(C)]
 struct VmNotifierInner {
     notif: sm_vm_notifier,
