@@ -25,6 +25,9 @@ LOCAL_DIR := $(GET_LOCAL_DIR)
 
 MODULE := $(LOCAL_DIR)
 
+MODULE_DEPS := \
+	trusty/user/base/interface/smc \
+
 GLOBAL_INCLUDES += \
 	$(LOCAL_DIR)/include
 
