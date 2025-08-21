@@ -68,6 +68,7 @@ MODULE_SRCS += \
 # smc.h uses a header here, but does not depend on anything else in lib/sm
 MODULE_INCLUDES += \
 	$(TRUSTY_TOP)/trusty/kernel/lib/sm/include \
+	$(TRUSTY_TOP)/trusty/user/base/interface/smc/include \
 
 MODULE_DEPS += \
 	dev/timer/arm_generic \

@@ -49,6 +49,17 @@ FUNCTION(smc8)
 FUNCTION(hvc8)
     smc8_hvc8 hvc
 
+FUNCTION(arm_smccc_invoke8)
+/*
+ * Use hvc if Trusty is running under a hypervisor that doesn't support smc
+ * (e.g. pKVM) and smc otherwise.
+ */
+#if ARM_SMCCC_CONDUIT_IS_HVC
+    smc8_hvc8 hvc
+#else
+    smc8_hvc8 smc
+#endif
+
 .macro smc8_hvc8_ret18, instr
     /*
      * Save x19 and lr. The SMC calling convention says el3 does not need to
@@ -93,6 +104,17 @@ FUNCTION(smc8_ret18)
 FUNCTION(hvc8_ret18)
     smc8_hvc8_ret18 hvc
 
+FUNCTION(arm_smccc_invoke8_ret18)
+/*
+ * Use hvc if Trusty is running under a hypervisor that doesn't support smc
+ * (e.g. pKVM) and smc otherwise.
+ */
+#if ARM_SMCCC_CONDUIT_IS_HVC
+    smc8_hvc8_ret18 hvc
+#else
+    smc8_hvc8_ret18 smc
+#endif
+
 .macro smc18_hvc18, instr
     push x19, lr
     mov  x19, x8
@@ -125,3 +147,14 @@ FUNCTION(smc18)
 
 FUNCTION(hvc18)
     smc18_hvc18 hvc
+
+FUNCTION(arm_smccc_invoke18)
+/*
+ * Use hvc if Trusty is running under a hypervisor that doesn't support smc
+ * (e.g. pKVM) and smc otherwise.
+ */
+#if ARM_SMCCC_CONDUIT_IS_HVC
+    smc18_hvc18 hvc
+#else
+    smc18_hvc18 smc
+#endif

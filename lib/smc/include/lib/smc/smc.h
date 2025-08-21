@@ -89,6 +89,21 @@ struct smc_ret8 hvc8(ulong r0,
                      ulong r7);
 
 /*
+ * Performs a call using the ARM SMCCC ABI with hvc8 if the
+ * ARM_SMCCC_CONDUIT_IS_HVC build flag is set and smc8 otherwise. This is
+ * provided in case Trusty is running a hypervisor that does not support smc
+ * instructions (e.g. pKVM).
+ */
+struct smc_ret8 arm_smccc_invoke8(ulong r0,
+                                  ulong r1,
+                                  ulong r2,
+                                  ulong r3,
+                                  ulong r4,
+                                  ulong r5,
+                                  ulong r6,
+                                  ulong r7);
+
+/*
  * same as smc8 but returns 18 registers with x8 and above set to zero on entry
  */
 struct smc_ret18 smc8_ret18(ulong r0,
@@ -111,6 +126,21 @@ struct smc_ret18 hvc8_ret18(ulong r0,
                             ulong r5,
                             ulong r6,
                             ulong r7);
+
+/*
+ * Performs a call using the ARM SMCCC ABI with hvc8_ret18 if the
+ * ARM_SMCCC_CONDUIT_IS_HVC build flag is set and smc8_ret18 otherwise. This is
+ * provided in case Trusty is running a hypervisor that does not support smc
+ * instructions (e.g. pKVM).
+ */
+struct smc_ret18 arm_smccc_invoke8_ret18(ulong r0,
+                                         ulong r1,
+                                         ulong r2,
+                                         ulong r3,
+                                         ulong r4,
+                                         ulong r5,
+                                         ulong r6,
+                                         ulong r7);
 
 struct smc_ret18 smc18(ulong r0,
                        ulong r1,
@@ -149,3 +179,28 @@ struct smc_ret18 hvc18(ulong r0,
                        ulong r15,
                        ulong r16,
                        ulong r17);
+
+/*
+ * Performs a call using the ARM SMCCC ABI with hvc18 if the
+ * ARM_SMCCC_CONDUIT_IS_HVC build flag is set and smc18 otherwise. This is
+ * provided in case Trusty is running a hypervisor that does not support smc
+ * instructions (e.g. pKVM).
+ */
+struct smc_ret18 arm_smccc_invoke18(ulong r0,
+                                    ulong r1,
+                                    ulong r2,
+                                    ulong r3,
+                                    ulong r4,
+                                    ulong r5,
+                                    ulong r6,
+                                    ulong r7,
+                                    ulong r8,
+                                    ulong r9,
+                                    ulong r10,
+                                    ulong r11,
+                                    ulong r12,
+                                    ulong r13,
+                                    ulong r14,
+                                    ulong r15,
+                                    ulong r16,
+                                    ulong r17);

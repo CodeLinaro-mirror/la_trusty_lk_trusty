@@ -163,7 +163,7 @@ enum arm_ffa_init_state arm_ffa_init_state(void) {
 static status_t arm_ffa_call_id_get(uint16_t* id) {
     struct smc_ret8 smc_ret;
 
-    smc_ret = smc8(SMC_FC_FFA_ID_GET, 0, 0, 0, 0, 0, 0, 0);
+    smc_ret = arm_smccc_invoke8(SMC_FC_FFA_ID_GET, 0, 0, 0, 0, 0, 0, 0);
 
     switch ((uint32_t)smc_ret.r0) {
     case SMC_FC_FFA_SUCCESS:
@@ -198,7 +198,7 @@ static status_t arm_ffa_call_version(uint16_t major,
     uint32_t version = FFA_VERSION(major, minor);
     /* Bit 31 must be cleared. */
     ASSERT(!(version >> 31));
-    smc_ret = smc8(SMC_FC_FFA_VERSION, version, 0, 0, 0, 0, 0, 0);
+    smc_ret = arm_smccc_invoke8(SMC_FC_FFA_VERSION, version, 0, 0, 0, 0, 0, 0);
     if ((int32_t)smc_ret.r0 == FFA_ERROR_NOT_SUPPORTED) {
         return ERR_NOT_SUPPORTED;
     }
@@ -225,9 +225,10 @@ static status_t arm_ffa_call_features(ulong id,
      */
     bool request_ns_bit = (id == SMC_FC_FFA_MEM_RETRIEVE_REQ) ||
                           (id == SMC_FC64_FFA_MEM_RETRIEVE_REQ);
-    smc_ret = smc8(SMC_FC_FFA_FEATURES, id,
-                   request_ns_bit ? FFA_FEATURES2_MEM_RETRIEVE_REQ_NS_BIT : 0,
-                   0, 0, 0, 0, 0);
+    smc_ret = arm_smccc_invoke8(
+            SMC_FC_FFA_FEATURES, id,
+            request_ns_bit ? FFA_FEATURES2_MEM_RETRIEVE_REQ_NS_BIT : 0, 0, 0, 0,
+            0, 0);
 
     switch ((uint32_t)smc_ret.r0) {
     case SMC_FC_FFA_SUCCESS:
@@ -277,7 +278,8 @@ static status_t arm_ffa_call_mem_retrieve_req(uint32_t* total_len,
               req_v1_1->emad_count * req_v1_1->emad_size;
     }
 
-    smc_ret = smc8(SMC_FC_FFA_MEM_RETRIEVE_REQ, len, len, 0, 0, 0, 0, 0);
+    smc_ret = arm_smccc_invoke8(SMC_FC_FFA_MEM_RETRIEVE_REQ, len, len, 0, 0, 0,
+                                0, 0);
 
     int32_t error;
     switch ((uint32_t)smc_ret.r0) {
@@ -318,8 +320,8 @@ static status_t arm_ffa_call_mem_frag_rx(uint64_t handle,
 
     DEBUG_ASSERT(is_mutex_held(&ffa_rxtx_buffer_lock));
 
-    smc_ret = smc8(SMC_FC_FFA_MEM_FRAG_RX, (uint32_t)handle, handle >> 32,
-                   offset, 0, 0, 0, 0);
+    smc_ret = arm_smccc_invoke8(SMC_FC_FFA_MEM_FRAG_RX, (uint32_t)handle,
+                                handle >> 32, offset, 0, 0, 0, 0);
 
     /* FRAG_RX is followed by FRAG_TX on successful completion. */
     switch ((uint32_t)smc_ret.r0) {
@@ -379,7 +381,8 @@ static status_t arm_ffa_call_mem_share(size_t num_comp_mrd,
     }
 
     /* w3 and w4 MBZ since tx buffer is used, the rest SBZ */
-    smc_ret = smc8(SMC_FC64_FFA_MEM_SHARE, len, len, 0, 0, 0, 0, 0);
+    smc_ret =
+            arm_smccc_invoke8(SMC_FC64_FFA_MEM_SHARE, len, len, 0, 0, 0, 0, 0);
     switch ((uint32_t)smc_ret.r0) {
     case SMC_FC_FFA_SUCCESS:
         if (total_len) {
@@ -440,7 +443,7 @@ static status_t arm_ffa_call_mem_relinquish(
     memcpy(req->endpoint_array, endpoints,
            endpoint_count * sizeof(ffa_endpoint_id16_t));
 
-    smc_ret = smc8(SMC_FC_FFA_MEM_RELINQUISH, 0, 0, 0, 0, 0, 0, 0);
+    smc_ret = arm_smccc_invoke8(SMC_FC_FFA_MEM_RELINQUISH, 0, 0, 0, 0, 0, 0, 0);
 
     mutex_release(&ffa_rxtx_buffer_lock);
 
@@ -481,11 +484,11 @@ static status_t arm_ffa_call_rxtx_map(paddr_t tx_paddr,
     ASSERT(page_count < (1 << 6));
 
 #if ARCH_ARM64
-    smc_ret = smc8(SMC_FC64_FFA_RXTX_MAP, tx_paddr, rx_paddr, page_count, 0, 0,
-                   0, 0);
+    smc_ret = arm_smccc_invoke8(SMC_FC64_FFA_RXTX_MAP, tx_paddr, rx_paddr,
+                                page_count, 0, 0, 0, 0);
 #else
-    smc_ret = smc8(SMC_FC_FFA_RXTX_MAP, tx_paddr, rx_paddr, page_count, 0, 0, 0,
-                   0);
+    smc_ret = arm_smccc_invoke8(SMC_FC_FFA_RXTX_MAP, tx_paddr, rx_paddr,
+                                page_count, 0, 0, 0, 0);
 #endif
     switch ((uint32_t)smc_ret.r0) {
     case SMC_FC_FFA_SUCCESS:
@@ -517,7 +520,7 @@ static status_t arm_ffa_call_rx_release(void) {
 
     DEBUG_ASSERT(is_mutex_held(&ffa_rxtx_buffer_lock));
 
-    smc_ret = smc8(SMC_FC_FFA_RX_RELEASE, 0, 0, 0, 0, 0, 0, 0);
+    smc_ret = arm_smccc_invoke8(SMC_FC_FFA_RX_RELEASE, 0, 0, 0, 0, 0, 0, 0);
     switch ((uint32_t)smc_ret.r0) {
     case SMC_FC_FFA_SUCCESS:
     case SMC_FC64_FFA_SUCCESS:
@@ -545,8 +548,8 @@ static status_t ffa_call_secondary_ep_register(void) {
 
     secondary_ep_paddr = vaddr_to_paddr(_start);
 
-    smc_ret = smc8(SMC_FC64_FFA_SECONDARY_EP_REGISTER, secondary_ep_paddr, 0, 0,
-                   0, 0, 0, 0);
+    smc_ret = arm_smccc_invoke8(SMC_FC64_FFA_SECONDARY_EP_REGISTER,
+                                secondary_ep_paddr, 0, 0, 0, 0, 0, 0);
     switch ((uint32_t)smc_ret.r0) {
     case SMC_FC_FFA_SUCCESS:
     case SMC_FC64_FFA_SUCCESS:
@@ -573,7 +576,8 @@ static status_t ffa_call_secondary_ep_register(void) {
 
 struct smc_ret18 arm_ffa_call_error(enum ffa_error err) {
     long target = 0; /* Target must be zero (MBZ) at secure FF-A instances */
-    return smc8_ret18(SMC_FC_FFA_ERROR, target, (ulong)err, 0, 0, 0, 0, 0);
+    return arm_smccc_invoke8_ret18(SMC_FC_FFA_ERROR, target, (ulong)err, 0, 0,
+                                   0, 0, 0);
 }
 
 struct smc_ret18 arm_ffa_call_msg_wait(void) {
@@ -588,7 +592,8 @@ struct smc_ret18 arm_ffa_call_msg_wait(void) {
         flags |= FFA_MSG_WAIT_FLAG_RETAIN_RX;
     }
 
-    return smc8_ret18(SMC_FC_FFA_MSG_WAIT, 0, flags, 0, 0, 0, 0, 0);
+    return arm_smccc_invoke8_ret18(SMC_FC_FFA_MSG_WAIT, 0, flags, 0, 0, 0, 0,
+                                   0);
 }
 
 struct smc_ret18 arm_ffa_msg_send_direct_resp(
@@ -611,11 +616,13 @@ struct smc_ret18 arm_ffa_msg_send_direct_resp(
 
     switch ((uint32_t)direct_req_regs->r0) {
     case SMC_FC_FFA_MSG_SEND_DIRECT_REQ:
-        return smc8_ret18(SMC_FC_FFA_MSG_SEND_DIRECT_RESP, sender_receiver_id,
-                          flags, a0, a1, a2, a3, a4);
+        return arm_smccc_invoke8_ret18(SMC_FC_FFA_MSG_SEND_DIRECT_RESP,
+                                       sender_receiver_id, flags, a0, a1, a2,
+                                       a3, a4);
     case SMC_FC64_FFA_MSG_SEND_DIRECT_REQ:
-        return smc8_ret18(SMC_FC64_FFA_MSG_SEND_DIRECT_RESP, sender_receiver_id,
-                          flags, a0, a1, a2, a3, a4);
+        return arm_smccc_invoke8_ret18(SMC_FC64_FFA_MSG_SEND_DIRECT_RESP,
+                                       sender_receiver_id, flags, a0, a1, a2,
+                                       a3, a4);
     default:
         dprintf(CRITICAL, "Invalid direct request function id %lx\n",
                 direct_req_regs->r0);
@@ -642,10 +649,10 @@ struct smc_ret18 arm_ffa_msg_send_direct_resp2(
     sender_receiver_id =
             (direct_req_regs->r1 >> 16) | ((uint32_t)ffa_local_id << 16);
 
-    return smc18(SMC_FC64_FFA_MSG_SEND_DIRECT_RESP2, sender_receiver_id, 0, 0,
-                 args[0], args[1], args[2], args[3], args[4], args[5], args[6],
-                 args[7], args[8], args[9], args[10], args[11], args[12],
-                 args[13]);
+    return arm_smccc_invoke18(
+            SMC_FC64_FFA_MSG_SEND_DIRECT_RESP2, sender_receiver_id, 0, 0,
+            args[0], args[1], args[2], args[3], args[4], args[5], args[6],
+            args[7], args[8], args[9], args[10], args[11], args[12], args[13]);
 }
 
 #if ARCH_ARM64
@@ -669,10 +676,10 @@ status_t arm_ffa_msg_send_direct_req2(
 
     uuid_to_le64_pair(uuid, uuid_lo_hi);
 
-    smc_ret = smc18(fid, sender_receiver_id, uuid_lo_hi[0], uuid_lo_hi[1],
-                    args[0], args[1], args[2], args[3], args[4], args[5],
-                    args[6], args[7], args[8], args[9], args[10], args[11],
-                    args[12], args[13]);
+    smc_ret = arm_smccc_invoke18(
+            fid, sender_receiver_id, uuid_lo_hi[0], uuid_lo_hi[1], args[0],
+            args[1], args[2], args[3], args[4], args[5], args[6], args[7],
+            args[8], args[9], args[10], args[11], args[12], args[13]);
 
     switch ((uint32_t)smc_ret.r0) {
     case SMC_FC64_FFA_MSG_SEND_DIRECT_RESP2:
@@ -729,7 +736,8 @@ ssize_t arm_ffa_console_log(const char* buf, size_t len) {
         len = 1;
     }
 
-    smc_ret = smc8(SMC_FC_FFA_CONSOLE_LOG, len, (ulong)buf[0], 0, 0, 0, 0, 0);
+    smc_ret = arm_smccc_invoke8(SMC_FC_FFA_CONSOLE_LOG, len, (ulong)buf[0], 0,
+                                0, 0, 0, 0);
     switch ((uint32_t)smc_ret.r0) {
     case SMC_FC_FFA_SUCCESS:
     case SMC_FC64_FFA_SUCCESS:
@@ -1319,8 +1327,8 @@ status_t arm_ffa_mem_reclaim(uint64_t handle) {
     uint32_t handle_hi = (uint32_t)(handle >> 32);
     uint32_t flags = 0;
 
-    smc_ret = smc8(SMC_FC_FFA_MEM_RECLAIM, handle_lo, handle_hi, flags, 0, 0, 0,
-                   0);
+    smc_ret = arm_smccc_invoke8(SMC_FC_FFA_MEM_RECLAIM, handle_lo, handle_hi,
+                                flags, 0, 0, 0, 0);
 
     switch ((uint32_t)smc_ret.r0) {
     case SMC_FC_FFA_SUCCESS:
@@ -1542,9 +1550,10 @@ static status_t arm_ffa_call_partition_info_get(uuid_t uuid_obj,
 
     uuid_to_le64_pair(uuid_obj, uuid);
 
-    smc_ret = smc18(SMC_FC_FFA_PARTITION_INFO_GET, uuid[0] & 0xFFFFFFFFU,
-                    uuid[0] >> 32, uuid[1] & 0xFFFFFFFFU, uuid[1] >> 32, flags,
-                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    smc_ret = arm_smccc_invoke18(SMC_FC_FFA_PARTITION_INFO_GET,
+                                 uuid[0] & 0xFFFFFFFFU, uuid[0] >> 32,
+                                 uuid[1] & 0xFFFFFFFFU, uuid[1] >> 32, flags, 0,
+                                 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     switch ((uint32_t)smc_ret.r0) {
     case SMC_FC_FFA_SUCCESS:
         /* FF-A 1.0 does not include descriptor size in the response */
@@ -1597,7 +1606,6 @@ status_t arm_ffa_partition_info_get_count(uuid_t uuid_obj, size_t* count_out) {
     if (res != NO_ERROR) {
         TRACEF("Call to PARTITION_INFO_GET failed, err = %d\n", res);
     }
-
 
     if (ffa_version == FFA_VERSION(1, 0)) {
         if (res != NO_ERROR) {
