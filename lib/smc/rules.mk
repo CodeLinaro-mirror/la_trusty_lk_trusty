@@ -25,6 +25,15 @@ LOCAL_DIR := $(GET_LOCAL_DIR)
 
 MODULE := $(LOCAL_DIR)
 
+MODULE_DEPS := \
+	trusty/user/base/interface/smc \
+
+# This build flag is currently set for Trusty VM builds to support running under
+# hypervisors that only handle hvc instructions from guests.
+ifeq (true,$(call TOBOOL,$(ARM_SMCCC_CONDUIT_IS_HVC)))
+MODULE_DEFINES += ARM_SMCCC_CONDUIT_IS_HVC=1
+endif
+
 GLOBAL_INCLUDES += \
 	$(LOCAL_DIR)/include
 
