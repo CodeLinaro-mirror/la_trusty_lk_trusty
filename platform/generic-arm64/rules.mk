@@ -73,6 +73,10 @@ MODULE_INCLUDES += \
 MODULE_DEPS += \
 	dev/timer/arm_generic \
 
+# Increase stack size in VM builds for init hook thread for virtio-msg driver
+ifeq (true,$(call TOBOOL,$(TRUSTY_VM_GUEST)))
+PRIMARY_BOOTSTRAP2_STACK_SIZE ?= 8192
+endif
 # vsock-rust only supports aarch64 (and x86_64)
 MODULE_DEPS += \
 	dev/virtio/vsock-rust \
