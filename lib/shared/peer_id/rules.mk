@@ -61,7 +61,7 @@ MODULE_BINDGEN_SRC_HEADER := $(LOCAL_DIR)/bindings.h
 MODULE_BINDGEN_FLAGS := \
 	--with-derive-eq \
 	--with-derive-hash \
-	--with-derive-custom="uuid=zerocopy::IntoBytes, zerocopy::Immutable" \
+	--with-derive-custom="uuid=zerocopy::IntoBytes, zerocopy::Immutable, zerocopy::FromBytes" \
 	--with-derive-custom="trusty_peer_id_storage=zerocopy::FromBytes, zerocopy::IntoBytes, zerocopy::Immutable" \
 
 include make/library.mk

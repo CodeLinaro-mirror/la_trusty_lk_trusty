@@ -19,8 +19,11 @@
 //! Allows Rust to interact with trusty_peer_id and any ID types it might contain (like uuid).
 
 #![no_std]
-#![allow(non_camel_case_types)]
 
+mod peer_id_impl;
+mod uuid_impl;
+
+#[allow(non_camel_case_types)]
 #[allow(non_upper_case_globals)]
 mod sys {
     include!(env!("BINDGEN_INC_FILE"));
@@ -32,3 +35,41 @@ pub use sys::{
     TRUSTY_PEER_ID_KIND_INVALID, TRUSTY_PEER_ID_KIND_UUID, TRUSTY_PEER_ID_KIND_VMID_FFA,
     UUID_STR_SIZE,
 };
+
+pub use peer_id_impl::{
+    AsConcreteError, TrustyPeerId, TrustyPeerIdExt, TrustyPeerIdRef, TrustyPeerIdStorageSized,
+};
+
+pub use uuid_impl::{Uuid, UuidFromBytesError, UuidFromStrError};
+
+// Safety:
+//   * Prefix - Guaranteed by C implementation/bindgen.
+//   * No Padding - Guaranteed by C implementation.
+//   * len Impl - Self has statically know size.
+//   * Distinct KIND - Guaranteed by C implementation.
+//   * KIND Range - Guaranteed by C implementation.
+unsafe impl crate::TrustyPeerId for trusty_peer_id_uuid {
+    const KIND: trusty_peer_id_kind_t = TRUSTY_PEER_ID_KIND_UUID;
+
+    // # Safety
+    //   Always safe.
+    unsafe fn len(_data: *const u8) -> usize {
+        core::mem::size_of::<Self>()
+    }
+}
+
+// Safety:
+//   * Prefix - Guaranteed by C implementation/bindgen.
+//   * No Padding - Guaranteed by C implementation.
+//   * len Impl - Self has statically know size.
+//   * Distinct KIND - Guaranteed by C implementation.
+//   * KIND Range - Guaranteed by C implementation.
+unsafe impl crate::TrustyPeerId for trusty_peer_id_vmid_ffa {
+    const KIND: trusty_peer_id_kind_t = TRUSTY_PEER_ID_KIND_VMID_FFA;
+
+    // # Safety
+    //   Always safe.
+    unsafe fn len(_data: *const u8) -> usize {
+        core::mem::size_of::<Self>()
+    }
+}
