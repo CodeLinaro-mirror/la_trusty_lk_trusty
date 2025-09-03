@@ -49,6 +49,8 @@
 #include <uapi/mm.h>
 #include <version.h>
 
+#include "instance_id.h"
+
 #define LOCAL_TRACE 0
 
 #define NS2MS_CEIL(ns) DIV_ROUND_UP(ns, 1000000ULL)
@@ -477,13 +479,14 @@ trusty_thread_write_elf_tables(struct trusty_thread* trusty_thread,
     user_addr_t instance_id_ptr = 0;
     user_addr_t instance_id_size = 0;
     if (trusty_thread->app->props.auxval_instance_id) {
-        /* TODO: get this from the device tree */
-        uint8_t instance_id[64] = {0};
-        instance_id_ptr = add_to_user_stack(trusty_thread,
-                                            instance_id,
-                                            sizeof(instance_id),
-                                            1, stack_ptr);
-        instance_id_size = sizeof(instance_id);
+        const uint8_t* ptr;
+        int size_or_err = get_instance_id(&ptr);
+        if (size_or_err > 0) {
+            instance_id_ptr = add_to_user_stack(trusty_thread,
+                                                ptr, size_or_err,
+                                                1, stack_ptr);
+            instance_id_size = size_or_err;
+        }
     }
 
     bool mte = arch_tagging_enabled();

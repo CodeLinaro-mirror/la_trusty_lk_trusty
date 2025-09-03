@@ -34,6 +34,7 @@ MODULE_SRCS := \
 	$(LOCAL_DIR)/event.c \
 	$(LOCAL_DIR)/handle.c \
 	$(LOCAL_DIR)/handle_set.c \
+	$(LOCAL_DIR)/instance_id.c \
 	$(LOCAL_DIR)/iovec.c \
 	$(LOCAL_DIR)/ipc.c \
 	$(LOCAL_DIR)/ipc_msg.c \
@@ -86,10 +87,12 @@ GLOBAL_INCLUDES += \
 	$(LOCAL_DIR)/include \
 
 MODULE_DEPS += \
+	external/dtc/libfdt \
 	lib/binary_search_tree \
 	lib/syscall \
 	trusty/kernel/lib/app_manifest \
 	trusty/kernel/lib/backtrace \
+	trusty/kernel/lib/dtb_service \
 	trusty/kernel/lib/libc-ext \
 	trusty/kernel/lib/rand \
 	trusty/kernel/lib/version \
