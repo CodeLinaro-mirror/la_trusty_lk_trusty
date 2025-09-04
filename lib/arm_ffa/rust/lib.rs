@@ -119,8 +119,7 @@ pub fn msg_send_direct_req2(
     let sender_id = (resp.r1 >> 16) as u16;
     if endpoint_id != sender_id {
         error!(
-            "endpoint IDs mismatch between request ({:?}) and response ({:?})",
-            endpoint_id, sender_id
+            "endpoint IDs mismatch between request ({endpoint_id:?}) and response ({sender_id:?})"
         );
         return Err(LkError::ERR_NOT_VALID);
     }
