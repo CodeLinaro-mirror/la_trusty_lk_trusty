@@ -143,3 +143,53 @@ static_assert(
                         sizeof((struct trusty_peer_id_vmid_ffa){}.id) +
                         sizeof((struct trusty_peer_id_vmid_ffa){}.padding),
         "trusty_peer_id_vmid_ffa must not have implicit padding.");
+
+/**
+ * struct trusty_peer_id_sized - &struct trusty_peer_id
+ * including the size of the kind and payload.
+ *
+ * @size: Size in bytes of @peer_id (excluding @size).
+ * @peer_id: The peer ID of type &struct trusty_peer_id.
+ */
+struct trusty_peer_id_sized {
+    uint64_t size;
+    struct trusty_peer_id peer_id;
+};
+
+/**
+ * struct trusty_peer_id_uuid_sized - &struct trusty_peer_id_uuid
+ * including the size of the kind and payload.
+ *
+ * @size: Size in bytes of @peer_id (excluding @size).
+ * @peer_id: The peer ID of type &struct trusty_peer_id_uuid.
+ */
+struct trusty_peer_id_uuid_sized {
+    uint64_t size;
+    struct trusty_peer_id_uuid peer_id;
+};
+
+/**
+ * struct trusty_peer_id_vmid_ffa_sized - &struct trusty_peer_id_vmid_ffa
+ * including the size of the kind and payload.
+ *
+ * @size: Size in bytes of @peer_id (excluding @size).
+ * @peer_id: The peer ID of type &struct trusty_peer_id_vmid_ffa.
+ */
+struct trusty_peer_id_vmid_ffa_sized {
+    uint64_t size;
+    struct trusty_peer_id_vmid_ffa peer_id;
+};
+
+static_assert(sizeof(struct trusty_peer_id_sized) ==
+                      sizeof(struct trusty_peer_id) +
+                              sizeof((struct trusty_peer_id_sized){}.size),
+              "trusty_peer_id_sized must not have implicit padding.");
+static_assert(sizeof(struct trusty_peer_id_uuid_sized) ==
+                      sizeof(struct trusty_peer_id_uuid) +
+                              sizeof((struct trusty_peer_id_uuid_sized){}.size),
+              "trusty_peer_id_uuid_sized must not have implicit padding.");
+static_assert(
+        sizeof(struct trusty_peer_id_vmid_ffa_sized) ==
+                sizeof(struct trusty_peer_id_vmid_ffa) +
+                        sizeof((struct trusty_peer_id_vmid_ffa_sized){}.size),
+        "trusty_peer_id_vmid_ffa_sized must not have implicit padding.");
