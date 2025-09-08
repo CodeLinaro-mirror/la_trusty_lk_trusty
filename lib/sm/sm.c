@@ -706,7 +706,7 @@ static long sm_ffa_handle_framework_msg(struct smc_ret18* regs) {
         }
         spin_unlock(&sm_vm_lock);
 
-        LTRACEF_LEVEL(2, "VM creation returning %ld\n", ret);
+        LTRACEF_LEVEL(1, "VM creation returning %ld\n", ret);
         regs->r2 = FFA_FRAMEWORK_MSG_VM_CREATED_RESP | FFA_FRAMEWORK_MSG_FLAG;
         return ret;
 
@@ -718,6 +718,8 @@ static long sm_ffa_handle_framework_msg(struct smc_ret18* regs) {
         vm = bst_search_key_type(&sm_vm_tree, &client_id, sm_vm_compare_key,
                                  struct sm_vm, node);
         if (!vm) {
+            dprintf(CRITICAL, "VM destruction for unknown %" PRIu64 "\n",
+                    client_id);
             ret = FFA_ERROR_INVALID_PARAMETERS;
         } else {
             DEBUG_ASSERT(vm->state != SM_VM_STATE_READY_TO_FREE);
@@ -775,7 +777,7 @@ static long sm_ffa_handle_framework_msg(struct smc_ret18* regs) {
         }
         spin_unlock(&sm_vm_lock);
 
-        LTRACEF_LEVEL(2, "VM destruction returning %ld\n", ret);
+        LTRACEF_LEVEL(1, "VM destruction returning %ld\n", ret);
         regs->r2 = FFA_FRAMEWORK_MSG_VM_DESTROYED_RESP | FFA_FRAMEWORK_MSG_FLAG;
         return ret;
 
