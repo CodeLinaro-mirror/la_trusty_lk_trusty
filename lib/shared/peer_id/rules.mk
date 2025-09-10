@@ -48,6 +48,9 @@ MODULE_BINDGEN_ALLOW_TYPES := \
 	trusty_peer_id_storage \
 	trusty_peer_id_uuid \
 	trusty_peer_id_vmid_ffa \
+	trusty_peer_id_sized \
+	trusty_peer_id_uuid_sized \
+	trusty_peer_id_vmid_ffa_sized \
 
 MODULE_BINDGEN_ALLOW_VARS := \
 	TRUSTY_PEER_ID_KIND_FIRST_USERSPACE_AVAILABLE \

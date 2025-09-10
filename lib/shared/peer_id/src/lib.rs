@@ -30,8 +30,9 @@ mod sys {
 }
 
 pub use sys::{
-    trusty_peer_id, trusty_peer_id_kind_t, trusty_peer_id_storage, trusty_peer_id_uuid,
-    trusty_peer_id_vmid_ffa, uuid, TRUSTY_PEER_ID_KIND_FIRST_USERSPACE_AVAILABLE,
+    trusty_peer_id, trusty_peer_id_kind_t, trusty_peer_id_sized, trusty_peer_id_storage,
+    trusty_peer_id_uuid, trusty_peer_id_uuid_sized, trusty_peer_id_vmid_ffa,
+    trusty_peer_id_vmid_ffa_sized, uuid, TRUSTY_PEER_ID_KIND_FIRST_USERSPACE_AVAILABLE,
     TRUSTY_PEER_ID_KIND_INVALID, TRUSTY_PEER_ID_KIND_UUID, TRUSTY_PEER_ID_KIND_VMID_FFA,
     UUID_STR_SIZE,
 };
