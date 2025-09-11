@@ -33,6 +33,7 @@ MODULE_LIBRARY_EXPORTED_DEPS += \
 	trusty/user/base/lib/trusty-types-sys \
 	trusty/user/base/lib/libc-trusty \
 
+MODULE_RUSTFLAGS += --cfg 'feature="userspace"'
 endif
 
 MODULE_LIBRARY_DEPS += \
@@ -53,6 +54,7 @@ MODULE_BINDGEN_ALLOW_TYPES := \
 	trusty_peer_id_vmid_ffa_sized \
 
 MODULE_BINDGEN_ALLOW_VARS := \
+	TRUSTY_AT_SELF_PEER_IDS \
 	TRUSTY_PEER_ID_KIND_FIRST_USERSPACE_AVAILABLE \
 	TRUSTY_PEER_ID_KIND_INVALID \
 	TRUSTY_PEER_ID_KIND_UUID \
