@@ -1664,6 +1664,17 @@ err_not_enough_buffer:
 }
 #endif
 
+int32_t arm_ffa_get_id(void) {
+    switch (ffa_init_state) {
+    case ARM_FFA_INIT_SUCCESS:
+        return (int32_t)ffa_local_id;
+    case ARM_FFA_INIT_FAILED:
+        return ERR_NOT_VALID;
+    case ARM_FFA_INIT_UNINIT:
+        return ERR_NOT_READY;
+    }
+}
+
 static void arm_ffa_init(uint level) {
     status_t res;
 

@@ -49,6 +49,8 @@
 #include <uapi/mm.h>
 #include <version.h>
 
+#include "instance_id.h"
+
 #define LOCAL_TRACE 0
 
 #define NS2MS_CEIL(ns) DIV_ROUND_UP(ns, 1000000ULL)
@@ -447,6 +449,8 @@ static user_addr_t add_to_user_stack(struct trusty_thread* trusty_thread,
 #define AT_RANDOM 25
 #define AT_HWCAP2 26
 #define HWCAP2_MTE (1 << 18)
+#define TRUSTY_AT_INSTANCE_ID_PTR 1000001
+#define TRUSTY_AT_INSTANCE_ID_SIZE 1000002
 
 /*
  * Pass data to libc on the user stack.
@@ -472,6 +476,19 @@ trusty_thread_write_elf_tables(struct trusty_thread* trusty_thread,
             add_to_user_stack(trusty_thread, app_name, strlen(app_name) + 1,
                               sizeof(user_addr_t), stack_ptr);
 
+    user_addr_t instance_id_ptr = 0;
+    user_addr_t instance_id_size = 0;
+    if (trusty_thread->app->props.auxval_instance_id) {
+        const uint8_t* ptr;
+        int size_or_err = get_instance_id(&ptr);
+        if (size_or_err > 0) {
+            instance_id_ptr = add_to_user_stack(trusty_thread,
+                                                ptr, size_or_err,
+                                                1, stack_ptr);
+            instance_id_size = size_or_err;
+        }
+    }
+
     bool mte = arch_tagging_enabled();
     /* auxv */
     user_addr_t auxv[] = {
@@ -480,6 +497,20 @@ trusty_thread_write_elf_tables(struct trusty_thread* trusty_thread,
             0};
     add_to_user_stack(trusty_thread, auxv, sizeof(auxv), sizeof(user_addr_t),
                       stack_ptr);
+
+    /*
+     * Optional auxv entries. These must be added immediately after the
+     * mandatory ones above, so they occur just _before_ them on the stack.
+     */
+    if (instance_id_ptr) {
+        user_addr_t auxv_instance_id[] = {
+                TRUSTY_AT_INSTANCE_ID_PTR,  instance_id_ptr,
+                TRUSTY_AT_INSTANCE_ID_SIZE, instance_id_size,
+        };
+        add_to_user_stack(trusty_thread, auxv_instance_id,
+                          sizeof(auxv_instance_id), sizeof(user_addr_t),
+                          stack_ptr);
+    }
 
     /* envp - for layout compatibility, unused */
     user_addr_t envp[] = {
@@ -1061,6 +1092,17 @@ static status_t load_app_config_options(struct trusty_app* trusty_app) {
             break;
         case APP_MANIFEST_CONFIG_KEY_APP_NAME:
             trusty_app->props.app_name = manifest_entry.value.app_name;
+            break;
+        case APP_MANIFEST_CONFIG_KEY_AUXVAL:
+            switch (manifest_entry.value.auxval) {
+            case TRUSTY_AT_INSTANCE_ID_PTR:
+                trusty_app->props.auxval_instance_id = true;
+                break;
+            default:
+                dprintf(CRITICAL, "unknown auxval 0x%" PRIx32 "\n",
+                        manifest_entry.value.auxval);
+                return ERR_NOT_VALID;
+            }
             break;
         case APP_MANIFEST_CONFIG_KEY_VERSION:
         case APP_MANIFEST_CONFIG_KEY_MIN_VERSION:

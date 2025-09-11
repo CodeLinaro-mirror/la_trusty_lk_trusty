@@ -31,5 +31,6 @@ MODULE_DEPS += \
 	dev/interrupt/x86_lapic \
 	dev/timer/x86_generic \
 	trusty/kernel/lib/dtb_service \
+	trusty/kernel/lib/x86_64_rdseed_rng \
 
 include make/module.mk

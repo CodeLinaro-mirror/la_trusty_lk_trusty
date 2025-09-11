@@ -327,3 +327,13 @@ status_t arm_ffa_partition_info_get_desc(uuid_t uuid_obj,
                                          size_t* count_out);
 
 #endif
+
+/**
+ * arm_ffa_get_id() - Get the FF-A ID of our secure partition.
+ *
+ * Returns a non-negative ID, or a negative value in case of error:
+ * * %ERR_NOT_READY   - the ID has not been initialized.
+ * * %ERR_NOT_VALID   - the ID is not valid, e.g., because
+ *                      FF-A has failed to initialize.
+ */
+int32_t arm_ffa_get_id(void);
