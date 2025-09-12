@@ -46,6 +46,7 @@ __BEGIN_CDECLS
  * @APP_MANIFEST_CONFIG_KEY_UUID: Pseudo-key for "uuid"
  * @APP_MANIFEST_CONFIG_KEY_APP_NAME: Pseudo-key for name of application
  * @APP_MANIFEST_CONFIG_KEY_MIN_VERSION: Key for "min_version"
+ * @APP_MANIFEST_CONFIG_KEY_AUXVAL: Key for "auxval"
  */
 enum app_manifest_config_key {
     APP_MANIFEST_CONFIG_KEY_MIN_STACK_SIZE = 1,
@@ -59,6 +60,7 @@ enum app_manifest_config_key {
     APP_MANIFEST_CONFIG_KEY_APPLOADER_FLAGS = 9,
     APP_MANIFEST_CONFIG_KEY_PRIORITY = 10,
     APP_MANIFEST_CONFIG_KEY_MIN_VERSION = 11,
+    APP_MANIFEST_CONFIG_KEY_AUXVAL = 12,
 
     /* Pseudo-keys for required entries */
     APP_MANIFEST_CONFIG_KEY_UUID = 0xfffffffeU,
@@ -122,6 +124,7 @@ enum app_manifest_apploader_flags {
  * @value.min_version: Values ot "min_version"
  * @value.apploader_flags: Flags for apploading
  * @value.priority: Value of "priority"
+ * @value.auxval: Value of "auxval"
  */
 struct app_manifest_config_entry {
     enum app_manifest_config_key key;
@@ -148,6 +151,7 @@ struct app_manifest_config_entry {
         uint32_t min_version;
         uint32_t apploader_flags;
         uint32_t priority;
+        uint32_t auxval;
     } value;
 };
 
