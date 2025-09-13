@@ -47,7 +47,12 @@
 #include <sys/types.h>
 #include <trace.h>
 #include <uapi/mm.h>
+#include <uapi/trusty_peer_id.h>
 #include <version.h>
+
+#if WITH_LIB_ARM_FFA
+#include <lib/arm_ffa/arm_ffa.h>
+#endif
 
 #include "instance_id.h"
 
@@ -451,6 +456,7 @@ static user_addr_t add_to_user_stack(struct trusty_thread* trusty_thread,
 #define HWCAP2_MTE (1 << 18)
 #define TRUSTY_AT_INSTANCE_ID_PTR 1000001
 #define TRUSTY_AT_INSTANCE_ID_SIZE 1000002
+#define TRUSTY_AT_SELF_PEER_IDS 1000003
 
 /*
  * Pass data to libc on the user stack.
@@ -489,6 +495,27 @@ trusty_thread_write_elf_tables(struct trusty_thread* trusty_thread,
         }
     }
 
+    user_addr_t self_peer_ids_addr = 0;
+    if (trusty_thread->app->props.auxval_self_peer_ids) {
+        uint64_t terminator = 0;
+        self_peer_ids_addr = add_to_user_stack(
+            trusty_thread, &terminator, sizeof(terminator),
+            sizeof(terminator), stack_ptr);
+
+#if WITH_LIB_ARM_FFA
+        int32_t ffa_id = arm_ffa_get_id();
+        if (ffa_id >= 0) {
+            struct trusty_peer_id_vmid_ffa_sized ffa_peer_id = {
+                .size = sizeof(struct trusty_peer_id_vmid_ffa),
+                .peer_id = TRUSTY_PEER_ID_VMID_FFA_VALUE(ffa_id),
+            };
+
+            self_peer_ids_addr = add_to_user_stack(
+                trusty_thread, &ffa_peer_id, sizeof(ffa_peer_id), 1, stack_ptr);
+        }
+#endif
+    }
+
     bool mte = arch_tagging_enabled();
     /* auxv */
     user_addr_t auxv[] = {
@@ -509,6 +536,14 @@ trusty_thread_write_elf_tables(struct trusty_thread* trusty_thread,
         };
         add_to_user_stack(trusty_thread, auxv_instance_id,
                           sizeof(auxv_instance_id), sizeof(user_addr_t),
+                          stack_ptr);
+    }
+    if (self_peer_ids_addr) {
+        user_addr_t auxv_self_peer_ids[] = {
+                TRUSTY_AT_SELF_PEER_IDS, self_peer_ids_addr,
+        };
+        add_to_user_stack(trusty_thread, auxv_self_peer_ids,
+                          sizeof(auxv_self_peer_ids), sizeof(user_addr_t),
                           stack_ptr);
     }
 
@@ -1097,6 +1132,9 @@ static status_t load_app_config_options(struct trusty_app* trusty_app) {
             switch (manifest_entry.value.auxval) {
             case TRUSTY_AT_INSTANCE_ID_PTR:
                 trusty_app->props.auxval_instance_id = true;
+                break;
+            case TRUSTY_AT_SELF_PEER_IDS:
+                trusty_app->props.auxval_self_peer_ids = true;
                 break;
             default:
                 dprintf(CRITICAL, "unknown auxval 0x%" PRIx32 "\n",
