@@ -91,6 +91,7 @@ struct trusty_app_props {
     int priority;
     bool feature_bti;
     bool auxval_instance_id;
+    bool auxval_self_peer_ids;
 };
 
 struct trusty_app_img {

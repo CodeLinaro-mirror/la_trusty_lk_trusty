@@ -26,16 +26,23 @@
 use crate::sys::sm_vm_notifier_register;
 use crate::sys::sm_vm_notifier_unregister;
 use alloc::boxed::Box;
+use core::cell::UnsafeCell;
 use core::fmt;
 use core::fmt::Debug;
 use core::fmt::Formatter;
+use core::mem::zeroed;
 use core::mem::ManuallyDrop;
+use core::ptr::null_mut;
 use extmem::ext_mem_obj_id_t;
 use rust_support::container_of;
 use rust_support::list_node;
+use rust_support::obj_ref;
 use rust_support::status_t;
 use rust_support::Error;
 
+pub use crate::sys::sm_vm;
+pub use crate::sys::sm_vm_del_ref;
+pub use crate::sys::sm_vm_get;
 pub use crate::sys::sm_vm_notifier;
 
 mod sys {
@@ -43,6 +50,7 @@ mod sys {
     #![allow(non_camel_case_types)]
     use extmem::ext_mem_obj_id_t;
     use rust_support::list_node;
+    use rust_support::obj_ref;
     use rust_support::status_t;
     include!(env!("BINDGEN_INC_FILE"));
 }
@@ -180,5 +188,44 @@ impl Drop for VmNotifier {
         if rc != Error::NO_ERROR.0 && rc != Error::ERR_NOT_FOUND.0 {
             panic!("Failed to unregister VmNotifier");
         }
+    }
+}
+
+#[derive(Debug)]
+pub struct VmRef {
+    vm_ptr: *mut sm_vm,
+    // TODO: Remove the UnsafeCell when the box_as_ptr feature is stabilized
+    // https://github.com/rust-lang/rust/issues/129090
+    obj_ref_ptr: Box<UnsafeCell<obj_ref>>,
+}
+
+impl VmRef {
+    pub fn new(client_id: ext_mem_obj_id_t) -> Result<Self, Error> {
+        // sm_vm_get expects the caller to allocate memory for the struct obj_ref so we place it on
+        // the heap to ensure it remains valid after VmRef::new returns
+        // SAFETY: obj_ref is a C type with two pointers which can be zeroed.
+        let obj_ref_init: obj_ref = unsafe { zeroed() };
+        let boxed_obj_ref = Box::new(UnsafeCell::new(obj_ref_init));
+        let mut vm_ptr: *mut sm_vm = null_mut();
+        // Grab a reference to the VM by calling sm_vm_get
+        // SAFETY: This function takes a non-null pointer to a struct obj_ref which may be
+        // uninitialized and a pointer for the VM object. The struct obj_ref pointee has a fixed
+        // address so the value it's initialized to remains valid after this function returns. The
+        // pointer to the obj_ref that sm_vm_get stores also remains valid since it's boxed and
+        // owned by the returned Self
+        let rc = unsafe { sm_vm_get(client_id, boxed_obj_ref.get(), &raw mut vm_ptr) };
+        Error::from_lk(rc)?;
+        // If it succeeded store the out-parameters for when we want to release the VM reference
+        Ok(Self { vm_ptr, obj_ref_ptr: boxed_obj_ref })
+    }
+}
+
+impl Drop for VmRef {
+    fn drop(&mut self) {
+        // Release the reference
+        // SAFETY: These pointers were initialized to valid values in VmRef::new and their pointees
+        // remain valid for the lifetime of the VmRef since obj_ref is owned by the VmRef and libsm
+        // will not deallocate the backing sm_vm struct while there are references to the VM.
+        unsafe { sm_vm_del_ref(self.vm_ptr, self.obj_ref_ptr.get()) }
     }
 }
