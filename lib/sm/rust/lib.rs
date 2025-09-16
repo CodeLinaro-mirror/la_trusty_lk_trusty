@@ -229,3 +229,8 @@ impl Drop for VmRef {
         unsafe { sm_vm_del_ref(self.vm_ptr, self.obj_ref_ptr.get()) }
     }
 }
+
+// SAFETY: Both pointers in VmRef are heap allocated so it may freely be sent between threads. The
+// thread which releases a refcount does not necessarily need to be same that grabbed it so its Drop
+// impl is allowed to run in a different thread than the one that created it.
+unsafe impl Send for VmRef {}
