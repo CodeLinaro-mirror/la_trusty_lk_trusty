@@ -19,3 +19,7 @@
 #include <trusty/uuid.h>
 #include <uapi/trusty_peer_id.h>
 #include <uapi/trusty_uuid.h>
+
+#if TRUSTY_USERSPACE
+#include <elf.h>
+#endif

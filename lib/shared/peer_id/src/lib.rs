@@ -23,6 +23,9 @@
 mod peer_id_impl;
 mod uuid_impl;
 
+#[cfg(feature = "userspace")]
+mod userspace;
+
 #[allow(non_camel_case_types)]
 #[allow(non_upper_case_globals)]
 mod sys {
@@ -42,6 +45,9 @@ pub use peer_id_impl::{
 };
 
 pub use uuid_impl::{Uuid, UuidFromBytesError, UuidFromStrError};
+
+#[cfg(feature = "userspace")]
+pub use userspace::PeerIdIterator;
 
 // Safety:
 //   * Prefix - Guaranteed by C implementation/bindgen.
