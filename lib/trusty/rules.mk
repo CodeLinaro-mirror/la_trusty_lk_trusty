@@ -45,7 +45,6 @@ MODULE_SRCS := \
 	$(LOCAL_DIR)/uctx.c \
 	$(LOCAL_DIR)/uirq.c \
 	$(LOCAL_DIR)/util.c \
-	$(LOCAL_DIR)/uuid.c \
 
 GLOBAL_DEFINES += \
 	WITH_LIB_TRUSTY=1 \
@@ -94,6 +93,7 @@ MODULE_DEPS += \
 	trusty/kernel/lib/backtrace \
 	trusty/kernel/lib/dtb_service \
 	trusty/kernel/lib/libc-ext \
+	trusty/kernel/lib/shared/peer_id \
 	trusty/kernel/lib/rand \
 	trusty/kernel/lib/version \
 
