@@ -64,18 +64,6 @@ impl sys::uuid {
         sys::uuid::read_from_bytes(bytes).map_err(|_| UuidFromBytesError { actual: bytes.len() })
     }
 
-    pub fn c_repr(self) -> sys::uuid {
-        self
-    }
-
-    pub fn as_ptr(&self) -> *const sys::uuid {
-        self
-    }
-
-    pub fn as_mut_ptr(&mut self) -> *mut sys::uuid {
-        self
-    }
-
     pub fn new_from_string(uuid_str: &str) -> Result<Self, UuidFromStrError> {
         // Helper function that first tries to convert the `uuid_element` bytes into a string and
         // then uses the provided `conversion_fn` to try to convert it into an integer, interpreting
@@ -185,12 +173,6 @@ impl core::fmt::Debug for sys::uuid {
             }
         }
         Ok(())
-    }
-}
-
-impl core::convert::AsRef<sys::uuid> for sys::uuid {
-    fn as_ref(&self) -> &sys::uuid {
-        self
     }
 }
 

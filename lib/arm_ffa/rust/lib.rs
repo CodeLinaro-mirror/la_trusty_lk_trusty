@@ -95,8 +95,7 @@ pub unsafe fn register_direct_req2_handler(
     // the handler itself is thread-safe since arm_ffa_register_direct_req2_handler grabs a spinlock
     // before modifying any internal static variables. The safety requirements of calling the
     // callback are delegated to the safety requirements of this function.
-    let rc =
-        unsafe { arm_ffa_register_direct_req2_handler(endpoint_service.c_repr(), Some(handler)) };
+    let rc = unsafe { arm_ffa_register_direct_req2_handler(endpoint_service, Some(handler)) };
     LkError::from_lk(rc)?;
     Ok(())
 }
@@ -111,9 +110,8 @@ pub fn msg_send_direct_req2(
     let msg_ptr = msg.as_ptr();
     // SAFETY: Resp points to a mutable smc_ret18. This function blocks and resp is
     // on the stack so it remains valid for the duration of the function call.
-    let rc = unsafe {
-        arm_ffa_msg_send_direct_req2(endpoint_uuid.c_repr(), endpoint_id, msg_ptr, &raw mut resp)
-    };
+    let rc =
+        unsafe { arm_ffa_msg_send_direct_req2(endpoint_uuid, endpoint_id, msg_ptr, &raw mut resp) };
     LkError::from_lk(rc)?;
     // FFA_MSG_SEND_DIRECT_RESP2 puts the endpoint ID for the source (of the response) in the top 16
     // bits of r1. It should match the endpoint_id of the request.
@@ -168,7 +166,7 @@ pub fn mem_reclaim(handle: MemoryHandle) -> Result<(), (MemoryHandle, LkError)> 
 pub fn partition_info_get_count(uuid: Uuid) -> Result<usize, LkError> {
     let mut num_desc = 0;
     // SAFETY: `num_desc` is a valid storage location for the duration of the call.
-    let rc = unsafe { arm_ffa_partition_info_get_count(uuid.c_repr(), &raw mut num_desc) };
+    let rc = unsafe { arm_ffa_partition_info_get_count(uuid, &raw mut num_desc) };
     if rc < 0 {
         LkError::from_lk(rc)?;
     }
@@ -193,7 +191,7 @@ pub fn partition_info_get_desc(
     // does not require the array elements to be initialized.
     let rc = unsafe {
         arm_ffa_partition_info_get_desc(
-            uuid.c_repr(),
+            uuid,
             num_desc,
             descs.as_mut_ptr().cast::<FFAPartInfoDesc>(),
             &raw mut count_out,
