@@ -31,9 +31,9 @@ use crate::sys::smc_ret18;
 
 use core::mem::MaybeUninit;
 use log::error;
+use peer_id::Uuid;
 use rust_support::paddr_t;
 use rust_support::status_t;
-use rust_support::uuid::Uuid;
 use rust_support::Error as LkError;
 use zerocopy::FromZeros;
 
@@ -50,7 +50,7 @@ pub use crate::sys::FFA_PAGE_SIZE;
 mod sys {
     #![allow(unused)]
     #![allow(non_camel_case_types)]
-    use rust_support::uuid_t;
+    use peer_id::uuid_t;
     include!(env!("BINDGEN_INC_FILE"));
 }
 

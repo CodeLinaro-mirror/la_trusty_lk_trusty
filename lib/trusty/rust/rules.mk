@@ -32,6 +32,7 @@ MODULE_ADD_IMPLICIT_DEPS := false
 
 MODULE_DEPS := \
 	$(LKROOT)/lib/rust_support \
+	trusty/kernel/lib/shared/peer_id/rust \
 	trusty/kernel/lib/trusty \
 	trusty/user/base/lib/liballoc-rust \
 	trusty/user/base/lib/libcompiler_builtins-rust \
