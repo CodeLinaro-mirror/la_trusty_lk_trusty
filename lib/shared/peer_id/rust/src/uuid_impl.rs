@@ -20,7 +20,7 @@ use zerocopy::{FromBytes as _, Immutable, IntoBytes};
 
 /// Trusty APP UUID
 #[derive(Clone, Eq, IntoBytes, Immutable, PartialEq)]
-pub struct Uuid(sys::uuid);
+pub struct Uuid(pub sys::uuid);
 
 #[derive(Debug)]
 pub struct UuidFromBytesError {
@@ -67,6 +67,10 @@ impl Uuid {
             Ok(uuid) => Ok(Uuid(uuid)),
             Err(_) => Err(UuidFromBytesError { actual: bytes.len() }),
         }
+    }
+
+    pub fn c_repr(self) -> sys::uuid {
+        self.0
     }
 
     pub fn as_ptr(&self) -> *const sys::uuid {
@@ -237,5 +241,19 @@ impl core::fmt::Display for UuidFromStrError {
                 write!(f, "UUID hex string had odd number of characters: {actual}")
             }
         }
+    }
+}
+
+impl sys::uuid {
+    /// Gets a reference to a UUID identifying the kernel.
+    pub fn kernel() -> &'static Self {
+        // SAFETY: This is a bindgen-generated static which is known to be constant
+        unsafe { &crate::sys::kernel_uuid }
+    }
+
+    /// Gets a reference to a zero-initialized UUID.
+    pub fn zero() -> &'static Self {
+        // SAFETY: This is a bindgen-generated static which is known to be constant
+        unsafe { &crate::sys::zero_uuid }
     }
 }
