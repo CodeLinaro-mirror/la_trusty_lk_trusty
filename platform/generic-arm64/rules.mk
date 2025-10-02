@@ -83,10 +83,7 @@ MODULE_DEPS += \
 
 # We include the ARM TRNG library here instead of trusty/device
 # because it should be available on all generic ARMv8 devices.
-# TODO: b/379677575 - remove conditional once arm_trng supports HVCs
-ifeq (false,$(call TOBOOL,$(TRUSTY_VM_GUEST)))
 MODULE_DEPS += trusty/kernel/lib/arm_trng
-endif
 
 GLOBAL_DEFINES += \
 	MEMBASE=$(MEMBASE) \
