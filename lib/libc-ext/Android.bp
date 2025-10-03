@@ -1,0 +1,12 @@
+package {
+    default_applicable_licenses: ["trusty_kernel_license"],
+    default_team: "trendy_team_trusty",
+}
+
+cc_library_headers {
+    name: "trusty_kernel_lib_libc_ext_headers",
+    host_supported: true,
+    export_include_dirs: [
+        "include",
+    ],
+}

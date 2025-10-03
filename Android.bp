@@ -14,3 +14,19 @@ dirgroup {
     dirs: ["."],
     visibility: ["//trusty/vendor/google/aosp/scripts"],
 }
+
+cc_library_headers {
+    name: "trusty_kernel_headers_shared",
+    host_supported: true,
+    export_include_dirs: [
+        "include/shared",
+    ],
+}
+
+cc_library_headers {
+    name: "trusty_kernel_headers_uapi",
+    host_supported: true,
+    export_include_dirs: [
+        "include/uapi",
+    ],
+}
