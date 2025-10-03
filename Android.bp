@@ -1,3 +1,14 @@
+package {
+    default_applicable_licenses: ["trusty_kernel_license"],
+    default_team: "trendy_team_trusty",
+}
+
+license {
+    name: "trusty_kernel_license",
+    license_kinds: ["SPDX-license-identifier-MIT"],
+    license_text: ["LICENSE"],
+}
+
 dirgroup {
     name: "trusty_dirgroup_trusty_kernel",
     dirs: ["."],
