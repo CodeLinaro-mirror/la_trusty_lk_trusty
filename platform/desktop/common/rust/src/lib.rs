@@ -54,6 +54,11 @@ const KTIPC_PORT_ACL_ANY: &ktipc_port_acl = &ktipc_port_acl {
     extra_data: core::ptr::null(),
 };
 
+static DEFAULT_SEED: [u8; 32] = [
+    0x5d, 0x2a, 0xc7, 0xf3, 0xcb, 0x6e, 0x0c, 0xcb, 0xd6, 0xda, 0x88, 0x6e, 0x64, 0xfb, 0x24, 0xae,
+    0x40, 0xcf, 0x4a, 0x50, 0x9c, 0x82, 0x9e, 0x57, 0x90, 0xac, 0xcc, 0x7b, 0x10, 0x43, 0x0f, 0x7a,
+];
+
 // TODO(b/413491839): Panic if these aren't available one protected mode is fully supported.
 pub fn share_reserved_memory_if_available(fdt: &Fdt) {
     let reserved_mem = match fdt.node(c"/reserved-memory") {
@@ -73,5 +78,17 @@ pub fn share_reserved_memory_if_available(fdt: &Fdt) {
         if map_reserved_memory(&reserved_mem, name, acl).is_err() {
             log::error!("Failed to map {:?}.", name);
         }
+    }
+
+    // TODO(b/425687205): Remove default seed one versioned CDIs are implemented.
+    if map_reserved_memory(&reserved_mem, &c"google,versioned-seed", KTIPC_PORT_ACL_ANY).is_err() {
+        log::error!("Mapping default versioned seed.");
+        vmm_obj_service_rust::share_slice(
+            &DEFAULT_SEED,
+            0,
+            &c"google,versioned-seed",
+            KTIPC_PORT_ACL_ANY,
+        )
+        .unwrap();
     }
 }
