@@ -22,13 +22,25 @@
  */
 
 #include <lib/trusty/ipc.h>
+#include <lib/trusty/peer_id.h>
+#include <lib/trusty/uuid.h>
+#include <string.h>
+#include "trusty_peer_id.h"
 
 /*
- *  Returns true if uuid is associated with NS client.
+ *  Returns true if the peer ID is associated with NS client.
  */
-bool is_ns_client(const uuid_t* uuid) {
-    if (uuid == &zero_uuid)
+bool is_ns_client(const struct trusty_peer_id* peer_id, size_t peer_id_len) {
+    struct trusty_peer_id_uuid* peer_id_uuid;
+    switch (peer_id->kind) {
+    case TRUSTY_PEER_ID_KIND_UUID:
+        assert(peer_id_len == sizeof(struct trusty_peer_id_uuid));
+        peer_id_uuid = trusty_peer_id_to_trusty_peer_id_uuid(peer_id);
+        return (memcmp((void*)&peer_id_uuid->id, &zero_uuid, sizeof(uuid_t)) ==
+                0);
+    case TRUSTY_PEER_ID_KIND_VMID_FFA:
         return true;
-
-    return false;
+    default:
+        return false;
+    }
 }
