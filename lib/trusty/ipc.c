@@ -173,7 +173,6 @@ int ipc_port_create(const uuid_t* sid,
         goto err_copy_path;
     }
 
-    new_port->uuid = sid;
     new_port->num_recv_bufs = num_recv_bufs;
     new_port->recv_buf_size = recv_buf_size;
     new_port->flags = flags;
@@ -738,7 +737,7 @@ static int port_attach_client(struct ipc_port* port, struct ipc_chan* client) {
         return ret;
     }
 
-    server = chan_alloc(IPC_CHAN_FLAG_SERVER, port->uuid);
+    server = chan_alloc(IPC_CHAN_FLAG_SERVER, NULL);
     if (!server) {
         LTRACEF("failed to alloc server\n");
         return ERR_NO_MEMORY;

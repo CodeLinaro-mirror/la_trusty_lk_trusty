@@ -53,7 +53,6 @@ enum {
 struct ipc_port {
     /* e.g. /service/sys/crypto, /service/usr/drm/widevine */
     char path[IPC_PORT_PATH_MAX];
-    const struct uuid* uuid;
 
     uint32_t state;
     uint32_t flags;
