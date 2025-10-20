@@ -68,20 +68,22 @@ MODULE_SRCS += \
 # smc.h uses a header here, but does not depend on anything else in lib/sm
 MODULE_INCLUDES += \
 	$(TRUSTY_TOP)/trusty/kernel/lib/sm/include \
+	$(TRUSTY_TOP)/trusty/user/base/interface/smc/include \
 
 MODULE_DEPS += \
 	dev/timer/arm_generic \
 
+# Increase stack size in VM builds for init hook thread for virtio-msg driver
+ifeq (true,$(call TOBOOL,$(TRUSTY_VM_GUEST)))
+PRIMARY_BOOTSTRAP2_STACK_SIZE ?= 8192
+endif
 # vsock-rust only supports aarch64 (and x86_64)
 MODULE_DEPS += \
 	dev/virtio/vsock-rust \
 
 # We include the ARM TRNG library here instead of trusty/device
 # because it should be available on all generic ARMv8 devices.
-# TODO: b/379677575 - remove conditional once arm_trng supports HVCs
-ifeq (false,$(call TOBOOL,$(TRUSTY_VM_GUEST)))
 MODULE_DEPS += trusty/kernel/lib/arm_trng
-endif
 
 GLOBAL_DEFINES += \
 	MEMBASE=$(MEMBASE) \

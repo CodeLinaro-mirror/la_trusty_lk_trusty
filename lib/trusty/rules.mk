@@ -23,7 +23,10 @@
 
 LOCAL_DIR := $(GET_LOCAL_DIR)
 
-EXTRA_LINKER_SCRIPTS += $(LOCAL_DIR)/trusty_apps.ld
+TRUSTY_APPS_SCRIPT := $(LOCAL_DIR)/trusty_apps.ld
+ifeq (,$(findstring $(TRUSTY_APPS_SCRIPT),$(EXTRA_LINKER_SCRIPTS)))
+EXTRA_LINKER_SCRIPTS += $(TRUSTY_APPS_SCRIPT)
+endif
 
 MODULE := $(LOCAL_DIR)
 
@@ -31,6 +34,7 @@ MODULE_SRCS := \
 	$(LOCAL_DIR)/event.c \
 	$(LOCAL_DIR)/handle.c \
 	$(LOCAL_DIR)/handle_set.c \
+	$(LOCAL_DIR)/instance_id.c \
 	$(LOCAL_DIR)/iovec.c \
 	$(LOCAL_DIR)/ipc.c \
 	$(LOCAL_DIR)/ipc_msg.c \
@@ -41,7 +45,6 @@ MODULE_SRCS := \
 	$(LOCAL_DIR)/uctx.c \
 	$(LOCAL_DIR)/uirq.c \
 	$(LOCAL_DIR)/util.c \
-	$(LOCAL_DIR)/uuid.c \
 
 GLOBAL_DEFINES += \
 	WITH_LIB_TRUSTY=1 \
@@ -83,11 +86,14 @@ GLOBAL_INCLUDES += \
 	$(LOCAL_DIR)/include \
 
 MODULE_DEPS += \
+	external/dtc/libfdt \
 	lib/binary_search_tree \
 	lib/syscall \
 	trusty/kernel/lib/app_manifest \
 	trusty/kernel/lib/backtrace \
+	trusty/kernel/lib/dtb_service \
 	trusty/kernel/lib/libc-ext \
+	trusty/kernel/lib/shared/peer_id \
 	trusty/kernel/lib/rand \
 	trusty/kernel/lib/version \
 

@@ -28,6 +28,9 @@ MODULE := $(LOCAL_DIR)
 GLOBAL_INCLUDES += \
 	$(LOCAL_DIR)/include
 
+GLOBAL_DEFINES += \
+	WITH_LIB_ARM_FFA=1 \
+
 MODULE_SRCS += \
 	$(LOCAL_DIR)/arm_ffa.c \
 

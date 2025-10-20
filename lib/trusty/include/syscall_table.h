@@ -52,6 +52,7 @@ DEF_SYSCALL(0x13, close, long, 1, int32_t handle)
 DEF_SYSCALL(0x14, set_cookie, long, 2, int32_t handle, void *cookie)
 DEF_SYSCALL(0x15, handle_set_create, long, 0)
 DEF_SYSCALL(0x16, handle_set_ctrl, long, 3, int32_t handle, uint32_t cmd, struct uevent *evt)
+DEF_SYSCALL(0x17, accept2, long, 3, int32_t handle, struct trusty_peer_id *peer_id, uint32_t* peer_id_size)
 
 /* handle polling related syscalls */
 DEF_SYSCALL(0x18, wait, long, 3, int32_t handle, struct uevent *event, uint32_t timeout_msecs)

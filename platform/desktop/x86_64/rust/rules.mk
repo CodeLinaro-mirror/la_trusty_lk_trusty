@@ -30,6 +30,8 @@ MODULE_CRATE_NAME := platform_desktop_x86_64
 MODULE_SRCS += \
 	$(LOCAL_DIR)/src/lib.rs \
 
+MODULE_DEPS += trusty/kernel/lib/x86_64_rdseed_rng
+
 MODULE_LIBRARY_DEPS += \
 	$(call FIND_CRATE,log) \
 	packages/modules/Virtualization/libs/libfdt \

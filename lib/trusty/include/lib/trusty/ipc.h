@@ -35,6 +35,7 @@
 #include <lib/trusty/ipc_msg.h>
 #include <lib/trusty/trusty_app.h>
 #include <lib/trusty/uuid.h>
+#include <uapi/trusty_peer_id.h>
 
 __BEGIN_CDECLS
 
@@ -53,7 +54,6 @@ enum {
 struct ipc_port {
     /* e.g. /service/sys/crypto, /service/usr/drm/widevine */
     char path[IPC_PORT_PATH_MAX];
-    const struct uuid* uuid;
 
     uint32_t state;
     uint32_t flags;
@@ -92,7 +92,8 @@ struct ipc_chan {
     spin_lock_t ref_slock;
     struct obj_ref peer_ref;
     struct ipc_chan* peer;
-    const struct uuid* uuid;
+    struct trusty_peer_id_storage id;
+    size_t id_len;
 
     uint32_t state;
     uint32_t flags;
@@ -142,6 +143,11 @@ int ipc_port_accept(struct handle* phandle,
                     struct handle** chandle_ptr,
                     const uuid_t** uuid_ptr);
 
+int ipc_port_accept_peer_id(struct handle* phandle,
+                            struct handle** chandle_ptr,
+                            const struct trusty_peer_id** peer_id_ptr,
+                            size_t* peer_id_len);
+
 /**
  * ipc_connection_waiting_for_port () - Query if the given port path has any
  * valid connection waiting for it.
@@ -172,31 +178,42 @@ int ipc_port_connect_async(const uuid_t* cid,
                            uint flags,
                            struct handle** chandle_ptr);
 
+int ipc_port_connect_async_peer_id(const struct trusty_peer_id* client_peer_id,
+                                   size_t client_peer_id_len,
+                                   const char* path,
+                                   size_t max_path,
+                                   uint flags,
+                                   struct handle** chandle_ptr);
+
 bool ipc_is_channel(struct handle* handle);
 bool ipc_is_port(struct handle* handle);
 
 /**
- *  is_ns_client() - checks if specified uuid represents a non-secure client
- *  @uuid: pointer to struct uuid representin IPC client
+ *  is_ns_client() - checks if specified peer ID represents a non-secure client
+ *  @peer_id: pointer to `struct trusty_peer_id` representing IPC client
+ *  @peer_id_len: the length of the abstract `struct trusty_peer_id`
  *
- *  Each IPC client is identified by uuid that originated connection which
+ *  Each IPC client is identified by a peer ID that originated connection which
  *  could be an app, external TIPC device, or kernel entity. This call
  *  is typically implemented by a module that configures external TIPC
- *  devices and check if specified UUID represents non-secure TIPC device.
+ *  devices and checks if specified UUID represents non-secure TIPC device.
  *
- *  Return: true if uuds represents non-secure client, false otherwise
+ *  Return: true if peer_id represents non-secure client, false otherwise
  */
-bool is_ns_client(const uuid_t* uuid);
+bool is_ns_client(const struct trusty_peer_id* peer_id, size_t peer_id_len);
 
 /**
- * ipc_port_check_access() - Check if an application can access a port with the
- * given flags.
+ * ipc_port_check_access_peer_id() - Check if an application can access a port
+ * with the given flags.
  * @port_flags: flags of the port to check against
- * @uuid: uuid of the application to check
+ * @peer_id: peer ID of the application to check
+ * @peer_id_len: length of the above peer ID
  *
  * Return: NO_ERROR if the access is allowed, ERR_ACCESS_DENIED otherwise.
  */
-int ipc_port_check_access(uint32_t port_flags, const uuid_t* uuid);
+int ipc_port_check_access_peer_id(uint32_t port_flags,
+                                  const struct trusty_peer_id* peer_id,
+                                  size_t peer_id_len);
 
 #if TEST_BUILD
 /**

@@ -31,6 +31,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <trace.h>
+#include <uapi/trusty_peer_id.h>
 
 #include <kernel/event.h>
 #include <kernel/mutex.h>
@@ -38,6 +39,7 @@
 
 #include <lib/syscall.h>
 
+#include <lib/trusty/peer_id.h>
 #include <lib/trusty/uuid.h>
 
 #if WITH_TRUSTY_IPC
@@ -98,7 +100,9 @@ bool ipc_connection_waiting_for_port(const char* path, uint32_t flags) {
     list_for_every_entry(&waiting_for_port_chan_list, chan, struct ipc_chan,
                          node) {
         if (!strncmp(path, chan->path, IPC_PORT_PATH_MAX) &&
-            ipc_port_check_access(flags, chan->uuid) == NO_ERROR) {
+            ipc_port_check_access_peer_id(
+                    flags, trusty_peer_id_storage_to_trusty_peer_id(&chan->id),
+                    chan->id_len) == NO_ERROR) {
             found = true;
             break;
         }
@@ -116,7 +120,9 @@ void ipc_remove_connection_waiting_for_port(const char* path, uint32_t flags) {
     list_for_every_entry_safe(&waiting_for_port_chan_list, chan, temp,
                               struct ipc_chan, node) {
         if (!strncmp(path, chan->path, IPC_PORT_PATH_MAX) &&
-            ipc_port_check_access(flags, chan->uuid) == NO_ERROR) {
+            ipc_port_check_access_peer_id(
+                    flags, trusty_peer_id_storage_to_trusty_peer_id(&chan->id),
+                    chan->id_len) == NO_ERROR) {
             remove_from_waiting_for_port_list_locked(chan, &tmp_chan_ref);
             chan_shutdown(chan);
             chan_del_ref(chan, &tmp_chan_ref); /* drop local ref */
@@ -172,7 +178,6 @@ int ipc_port_create(const uuid_t* sid,
         goto err_copy_path;
     }
 
-    new_port->uuid = sid;
     new_port->num_recv_bufs = num_recv_bufs;
     new_port->recv_buf_size = recv_buf_size;
     new_port->flags = flags;
@@ -545,7 +550,9 @@ static inline struct handle* chan_handle_init(struct ipc_chan* chan) {
 /*
  *  Allocate and initialize new channel.
  */
-static struct ipc_chan* chan_alloc(uint32_t flags, const uuid_t* uuid) {
+static struct ipc_chan* chan_alloc(uint32_t flags,
+                                   const struct trusty_peer_id* peer_id,
+                                   size_t peer_id_len) {
     struct ipc_chan* chan;
     struct obj_ref tmp_ref = OBJ_REF_INITIAL_VALUE(tmp_ref);
 
@@ -565,7 +572,11 @@ static struct ipc_chan* chan_alloc(uint32_t flags, const uuid_t* uuid) {
     obj_ref_init(&chan->peer_ref);
     obj_ref_init(&chan->handle_ref);
 
-    chan->uuid = uuid;
+    if (peer_id && trusty_peer_id_copy(&chan->id, &chan->id_len, peer_id,
+                                       peer_id_len) != NO_ERROR) {
+        free(chan);
+        return NULL;
+    }
     if (flags & IPC_CHAN_FLAG_SERVER)
         chan->state = IPC_CHAN_STATE_ACCEPTING;
     else
@@ -703,11 +714,13 @@ static uint32_t chan_poll(struct handle* chandle,
 /*
  *  Check if connection to specified port is allowed
  */
-int ipc_port_check_access(uint32_t port_flags, const uuid_t* uuid) {
-    if (!uuid)
+int ipc_port_check_access_peer_id(uint32_t port_flags,
+                                  const struct trusty_peer_id* peer_id,
+                                  size_t peer_id_len) {
+    if (!peer_id)
         return ERR_ACCESS_DENIED;
 
-    if (is_ns_client(uuid)) {
+    if (is_ns_client(peer_id, peer_id_len)) {
         /* check if this port allows connection from NS clients */
         if (port_flags & IPC_PORT_ALLOW_NS_CONNECT)
             return NO_ERROR;
@@ -731,13 +744,15 @@ static int port_attach_client(struct ipc_port* port, struct ipc_chan* client) {
     }
 
     /* check if we are allowed to connect */
-    ret = ipc_port_check_access(port->flags, client->uuid);
+    ret = ipc_port_check_access_peer_id(
+            port->flags, trusty_peer_id_storage_to_trusty_peer_id(&client->id),
+            client->id_len);
     if (ret != NO_ERROR) {
         LTRACEF("access denied: %d\n", ret);
         return ret;
     }
 
-    server = chan_alloc(IPC_CHAN_FLAG_SERVER, port->uuid);
+    server = chan_alloc(IPC_CHAN_FLAG_SERVER, NULL, 0);
     if (!server) {
         LTRACEF("failed to alloc server\n");
         return ERR_NO_MEMORY;
@@ -802,13 +817,25 @@ int ipc_port_connect_async(const uuid_t* cid,
                            size_t max_path,
                            uint flags,
                            struct handle** chandle_ptr) {
+    struct trusty_peer_id_uuid peer_id = TRUSTY_PEER_ID_UUID_VALUE(*cid);
+    return ipc_port_connect_async_peer_id(
+            trusty_peer_id_uuid_to_trusty_peer_id(&peer_id), sizeof(peer_id),
+            path, max_path, flags, chandle_ptr);
+}
+
+int ipc_port_connect_async_peer_id(const struct trusty_peer_id* client_peer_id,
+                                   size_t client_peer_id_len,
+                                   const char* path,
+                                   size_t max_path,
+                                   uint flags,
+                                   struct handle** chandle_ptr) {
     struct ipc_port* port;
     struct ipc_chan* client;
     int ret;
 
-    if (!cid) {
-        /* client uuid is required */
-        TRACEF("client uuid is required\n");
+    if (!client_peer_id) {
+        /* client peer ID is required */
+        TRACEF("client peer ID is required\n");
         return ERR_INVALID_ARGS;
     }
 
@@ -821,7 +848,7 @@ int ipc_port_connect_async(const uuid_t* cid,
     /* After this point path is zero terminated */
 
     /* allocate channel pair */
-    client = chan_alloc(0, cid);
+    client = chan_alloc(0, client_peer_id, client_peer_id_len);
     if (!client) {
         TRACEF("failed to alloc client\n");
         return ERR_NO_MEMORY;
@@ -842,7 +869,8 @@ int ipc_port_connect_async(const uuid_t* cid,
          * Check if an app has registered to be started on connections
          * to this port
          */
-        ret = trusty_app_request_start_by_port(path, cid);
+        ret = trusty_app_request_start_by_port(path, client_peer_id,
+                                               client_peer_id_len);
         switch (ret) {
         case NO_ERROR:
         case ERR_ALREADY_STARTED:
@@ -978,12 +1006,40 @@ install:
 int ipc_port_accept(struct handle* phandle,
                     struct handle** chandle_ptr,
                     const uuid_t** uuid_ptr) {
+    const struct trusty_peer_id* id_ptr;
+    size_t id_len;
+    int ret = ipc_port_accept_peer_id(phandle, chandle_ptr, &id_ptr, &id_len);
+    if (ret != NO_ERROR)
+        return ret;
+
+    /* verify that we received a uuid */
+    if (id_ptr->kind != TRUSTY_PEER_ID_KIND_UUID)
+        goto err_bad_state;
+    if (id_len != sizeof(struct trusty_peer_id_uuid))
+        goto err_bad_state;
+
+    struct trusty_peer_id_uuid* peer_id_uuid =
+            trusty_peer_id_to_trusty_peer_id_uuid(id_ptr);
+    *uuid_ptr = &peer_id_uuid->id;
+    return NO_ERROR;
+
+err_bad_state:
+    handle_decref(*chandle_ptr);
+    chandle_ptr = NULL;
+    return ERR_BAD_STATE;
+}
+
+int ipc_port_accept_peer_id(struct handle* phandle,
+                            struct handle** chandle_ptr,
+                            const struct trusty_peer_id** peer_id_ptr,
+                            size_t* peer_id_len) {
     struct ipc_port* port;
     struct ipc_chan* server = NULL;
     struct ipc_chan* client = NULL;
 
     DEBUG_ASSERT(chandle_ptr);
-    DEBUG_ASSERT(uuid_ptr);
+    DEBUG_ASSERT(peer_id_ptr);
+    DEBUG_ASSERT(peer_id_len);
 
     if (!phandle || !ipc_is_port(phandle)) {
         LTRACEF("invalid port handle %p\n", phandle);
@@ -1037,7 +1093,8 @@ int ipc_port_accept(struct handle* phandle,
 
     /* init server channel handle and return it to caller */
     *chandle_ptr = &server->handle;
-    *uuid_ptr = client->uuid;
+    *peer_id_ptr = trusty_peer_id_storage_to_trusty_peer_id(&client->id);
+    *peer_id_len = client->id_len;
 
     mutex_release(&client->mlock);
 
@@ -1085,6 +1142,75 @@ err_accept:
     return (long)ret;
 }
 
+long __SYSCALL sys_accept2(uint32_t handle_id,
+                           user_addr_t user_peer_id,
+                           user_addr_t user_peer_id_size) {
+    struct uctx* ctx = current_uctx();
+    struct handle* phandle = NULL;
+    struct handle* chandle = NULL;
+    int ret;
+    handle_id_t new_id;
+    const struct trusty_peer_id* peer_id_ptr;
+    uint32_t peer_id_size_in;
+
+    /* copy the size of the peer id from userspace */
+    ret = copy_from_user(&peer_id_size_in, user_peer_id_size, sizeof(uint32_t));
+    if (ret != NO_ERROR)
+        return ret;
+
+    /* return if the size is too small */
+    if (peer_id_size_in < sizeof(struct trusty_peer_id))
+        return ERR_INVALID_ARGS;
+
+    /* retrieve the handle from the user context */
+    ret = uctx_handle_get(ctx, handle_id, &phandle);
+    if (ret != NO_ERROR)
+        return ret;
+
+    /* accept the connection request */
+    size_t peer_id_len;
+    ret = ipc_port_accept_peer_id(phandle, &chandle, &peer_id_ptr,
+                                  &peer_id_len);
+    if (ret != NO_ERROR)
+        goto err_accept;
+
+    /* make sure the size we got can fit the returned peer id */
+    if (peer_id_size_in < peer_id_len) {
+        ret = ERR_INVALID_ARGS;
+        goto err_size_check;
+    }
+
+    /* install the returned handle into the user context */
+    ret = uctx_handle_install(ctx, chandle, &new_id);
+    if (ret != NO_ERROR)
+        goto err_install;
+
+    /* copy the peer id into userspace */
+    ret = copy_to_user(user_peer_id, peer_id_ptr, peer_id_len);
+    if (ret != NO_ERROR)
+        goto err_id_copy;
+
+    /* copy the peer id size into userspace */
+    const uint32_t peer_id_size_out = sizeof(struct trusty_peer_id_uuid);
+    ret = copy_to_user(user_peer_id_size, &peer_id_size_out, sizeof(uint32_t));
+    if (ret != NO_ERROR)
+        goto err_id_copy;
+
+    /* clean up */
+    handle_decref(chandle);
+    handle_decref(phandle);
+    return (long)new_id;
+
+err_id_copy:
+    uctx_handle_remove(ctx, new_id, NULL);
+err_install:
+err_size_check:
+    handle_decref(chandle);
+err_accept:
+    handle_decref(phandle);
+    return ret;
+}
+
 #else /* WITH_TRUSTY_IPC */
 
 long __SYSCALL sys_port_create(user_addr_t path,
@@ -1102,4 +1228,9 @@ long __SYSCALL sys_accept(uint32_t handle_id, uuid_t* peer_uuid) {
     return (long)ERR_NOT_SUPPORTED;
 }
 
+long __SYSCALL sys_accept2(uint32_t handle_id,
+                           user_addr_t user_peer_id,
+                           user_addr_t user_peer_id_size) {
+    return (long)ERR_NOT_SUPPORTED;
+}
 #endif /* WITH_TRUSTY_IPC */

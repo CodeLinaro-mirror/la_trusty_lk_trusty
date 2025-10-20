@@ -28,20 +28,18 @@
 
 use core::ffi::c_uint;
 use dtb_service::{get_dtb, map_reserved_memory};
+use peer_id::Uuid;
 use rust_support::{init::lk_init_level, LK_INIT_HOOK};
-use rust_support::{
-    ipc::IPC_PORT_ALLOW_TA_CONNECT,
-    ktipc::{ktipc_port_acl, uuid},
-};
+use rust_support::{ipc::IPC_PORT_ALLOW_TA_CONNECT, ktipc::ktipc_port_acl};
 
 // 9b3c1e9e-1808-4b98-8fa9-8592dff3a337
-const AUTHMGR_FE_UUID: uuid = uuid {
+const AUTHMGR_FE_UUID: Uuid = Uuid {
     time_low: 0x9b3c1e9e,
     time_mid: 0x1808,
     time_hi_and_version: 0x4b98,
     clock_seq_and_node: [0x8f, 0xa9, 0x85, 0x92, 0xdf, 0xf3, 0xa3, 0x37],
 };
-const UUIDS: [*const uuid; 1] = [&AUTHMGR_FE_UUID as *const uuid];
+const UUIDS: [*const Uuid; 1] = [&AUTHMGR_FE_UUID as *const Uuid];
 const KTIPC_PORT_ACL_AUTHMGR_FE_ONLY: &ktipc_port_acl = &ktipc_port_acl {
     flags: IPC_PORT_ALLOW_TA_CONNECT,
     uuid_num: UUIDS.len() as u32,
