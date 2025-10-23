@@ -156,7 +156,7 @@ status_t arm_ffa_handle_direct_req2(struct smc_ret18* regs) {
 }
 #endif
 
-enum arm_ffa_init_state arm_ffa_init_state(void) {
+enum arm_ffa_init_state arm_ffa_get_init_state(void) {
     return ffa_init_state;
 }
 

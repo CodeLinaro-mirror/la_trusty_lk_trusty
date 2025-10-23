@@ -42,11 +42,11 @@ enum arm_ffa_init_state {
 };
 
 /**
- * arm_ffa_init_state() - Return the current state of FF-A initialization.
+ * arm_ffa_get_init_state() - Return the current state of FF-A initialization.
  *
  * Return: one of the &enum arm_ffa_init_state values.
  */
-enum arm_ffa_init_state arm_ffa_init_state(void);
+enum arm_ffa_init_state arm_ffa_get_init_state(void);
 
 /**
  * arm_ffa_is_init() - Check whether this module initialized successfully.
@@ -57,7 +57,7 @@ enum arm_ffa_init_state arm_ffa_init_state(void);
  * Return: %true in case of success, %false otherwise.
  */
 static inline bool arm_ffa_is_init(void) {
-    return arm_ffa_init_state() == ARM_FFA_INIT_SUCCESS;
+    return arm_ffa_get_init_state() == ARM_FFA_INIT_SUCCESS;
 }
 
 /**
