@@ -90,6 +90,8 @@ struct trusty_app_props {
     int pinned_cpu;
     int priority;
     bool feature_bti;
+    bool auxval_instance_id;
+    bool auxval_self_peer_ids;
 };
 
 struct trusty_app_img {

@@ -292,6 +292,15 @@ bool app_manifest_iterator_next(struct app_manifest_iterator* iterator,
         iterator->app_name = string;
         break;
 
+    case APP_MANIFEST_CONFIG_KEY_AUXVAL:
+        entry->value.auxval = app_manifest_read_entry(iterator);
+        if (iterator->error != NO_ERROR) {
+            TLOGE("manifest missing AUXVAL value of app %s\n",
+                  iterator->app_name);
+            goto error;
+        }
+        break;
+
     default:
         TLOGE("manifest contains unknown config key %" PRIu32 " for app %s\n",
               manifest_key, iterator->app_name);

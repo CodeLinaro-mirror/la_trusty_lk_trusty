@@ -40,11 +40,14 @@ MODULE_DEPS := \
 
 MODULE_BINDGEN_ALLOW_FUNCTIONS := \
 	sm_intc_raise_doorbell_irq \
+	sm_vm_del_ref \
+	sm_vm_get \
 	sm_vm_notifier_init \
 	sm_vm_notifier_register \
 	sm_vm_notifier_unregister \
 
 MODULE_BINDGEN_ALLOW_TYPES := \
+	sm_vm \
 	sm_vm_notifier \
 
 MODULE_BINDGEN_SRC_HEADER := $(LOCAL_DIR)/bindings.h
@@ -62,6 +65,7 @@ MODULE_BINDGEN_FLAGS := \
 MODULE_BINDGEN_BLOCK_TYPES := \
 	status_t \
 	list_node \
+	obj_ref \
 	ext_mem_obj_id_t \
 
 include make/library.mk
