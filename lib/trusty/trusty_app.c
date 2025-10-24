@@ -2156,7 +2156,8 @@ bool trusty_app_is_startup_port(const char* port_path) {
 }
 
 status_t trusty_app_request_start_by_port(const char* port_path,
-                                          const uuid_t* uuid) {
+                                          const struct trusty_peer_id* peer_id,
+                                          size_t peer_id_len) {
     struct manifest_port_entry* entry;
     struct trusty_app* owner = NULL;
     status_t ret;
@@ -2165,7 +2166,8 @@ status_t trusty_app_request_start_by_port(const char* port_path,
 
     entry = find_manifest_port_entry_locked(port_path, &owner);
 
-    if (!owner || ipc_port_check_access(entry->flags, uuid) != NO_ERROR) {
+    if (!owner || ipc_port_check_access_peer_id(entry->flags, peer_id,
+                                                peer_id_len) != NO_ERROR) {
         ret = ERR_NOT_FOUND;
     } else {
         ret = request_app_start_locked(owner);

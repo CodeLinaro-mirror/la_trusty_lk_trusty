@@ -28,19 +28,17 @@
 
 use dtb_service::map_reserved_memory;
 use libfdt::Fdt;
-use rust_support::{
-    ipc::IPC_PORT_ALLOW_TA_CONNECT,
-    ktipc::{ktipc_port_acl, uuid},
-};
+use peer_id::Uuid;
+use rust_support::{ipc::IPC_PORT_ALLOW_TA_CONNECT, ktipc::ktipc_port_acl};
 
 /// UUID of the gsc_svc app.
-const GSC_SVC_UUID: uuid = uuid {
+const GSC_SVC_UUID: Uuid = Uuid {
     time_low: 0x77026d06,
     time_mid: 0xbe0f,
     time_hi_and_version: 0x4604,
     clock_seq_and_node: [0xa6, 0xd5, 0xf7, 0x29, 0x38, 0x8a, 0x44, 0x5b],
 };
-const UUIDS: [*const uuid; 1] = [&GSC_SVC_UUID as *const uuid];
+const UUIDS: [*const Uuid; 1] = [&GSC_SVC_UUID as *const Uuid];
 const KTIPC_PORT_ACL_GSC_ONLY: &ktipc_port_acl = &ktipc_port_acl {
     flags: IPC_PORT_ALLOW_TA_CONNECT,
     uuid_num: UUIDS.len() as u32,

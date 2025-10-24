@@ -193,3 +193,38 @@ static_assert(
                 sizeof(struct trusty_peer_id_vmid_ffa) +
                         sizeof((struct trusty_peer_id_vmid_ffa_sized){}.size),
         "trusty_peer_id_vmid_ffa_sized must not have implicit padding.");
+
+/**
+ * trusty_peer_id_storage_to_trusty_peer_id() - Casts a
+ * `struct trusty_peer_id_storage` into a `struct trusty_peer_id`.
+ *
+ * @peer_id: The `struct trusty_peer_id_storage` to cast.
+ */
+static inline struct trusty_peer_id* trusty_peer_id_storage_to_trusty_peer_id(
+        struct trusty_peer_id_storage* peer_id) {
+    return (struct trusty_peer_id*)peer_id;
+}
+
+/**
+ * trusty_peer_id_uuid_to_trusty_peer_id() - Casts a
+ * `struct trusty_peer_id_uuid` into a `struct trusty_peer_id`.
+ *
+ * @peer_id: The `struct trusty_peer_id_uuid` to cast.
+ */
+static inline struct trusty_peer_id* trusty_peer_id_uuid_to_trusty_peer_id(
+        struct trusty_peer_id_uuid* peer_id) {
+    return (struct trusty_peer_id*)peer_id;
+}
+
+/**
+ * trusty_peer_id_to_trusty_peer_id_uuid() - Casts a
+ * `struct trusty_peer_id` into a `struct trusty_peer_id_uuid`.
+ *
+ * @peer_id: The `struct trusty_peer_id` to cast. The caller must ensure
+ * that the kind is `TRUSTY_PEER_ID_KIND_UUID` before calling this function.
+ */
+static inline struct trusty_peer_id_uuid* trusty_peer_id_to_trusty_peer_id_uuid(
+        const struct trusty_peer_id* peer_id) {
+    assert(peer_id->kind == TRUSTY_PEER_ID_KIND_UUID);
+    return (struct trusty_peer_id_uuid*)peer_id;
+}

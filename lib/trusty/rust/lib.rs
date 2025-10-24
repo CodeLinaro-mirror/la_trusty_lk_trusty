@@ -33,9 +33,9 @@ use alloc::vec::Vec;
 use core::ffi::CStr;
 use core::ptr::null;
 use core::ptr::null_mut;
+use peer_id::Uuid;
 use rust_support::handle::handle;
 use rust_support::handle::handle_close;
-use rust_support::uuid_t;
 use rust_support::Error as LkError;
 
 type Result<T> = core::result::Result<T, LkError>;
@@ -43,9 +43,8 @@ type Result<T> = core::result::Result<T, LkError>;
 mod sys {
     #![allow(unused)]
     #![allow(non_camel_case_types)]
+    use peer_id::{uuid, uuid_t};
     use rust_support::handle::handle;
-    use rust_support::ktipc::uuid;
-    use rust_support::uuid_t;
     include!(env!("BINDGEN_INC_FILE"));
 }
 
@@ -58,7 +57,7 @@ pub struct EventSource {
     // The following are not accessed but need to be stored to ensure they live as long as the
     // event_source.
     _evt_name: CString,
-    _uuids: Vec<uuid_t>,
+    _uuids: Vec<Uuid>,
 }
 
 // SAFETY: Once created the only modifications to EventSource allowed are publishing and signaling
@@ -74,7 +73,7 @@ impl EventSource {
     /// Creates a new event_source object.
     ///
     /// The event name must be unique otherwise an error is returned.
-    pub fn create(evt_name: CString, uuids: Vec<uuid_t>) -> Result<Self> {
+    pub fn create(evt_name: CString, uuids: Vec<Uuid>) -> Result<Self> {
         let mut evt_handle = null_mut();
         // SAFETY: The pointer to the name lives as long as needed since it's owned by the returned
         // Self and moving it in the return value does not change the address it points to. The
@@ -151,7 +150,7 @@ unsafe impl Send for EventClient {}
 
 impl EventClient {
     /// Open a published event source.
-    pub fn open(evt_name: &CStr, uuid: uuid_t) -> Result<Self> {
+    pub fn open(evt_name: &CStr, uuid: Uuid) -> Result<Self> {
         let mut evt_handle = null_mut();
         // SAFETY: The pointers to the UUID and name only need to live for the lifetime of the call
         // to event_source_open since they are only used to lookup the existing event. The reference
@@ -159,7 +158,7 @@ impl EventClient {
         // function.
         let rc = unsafe {
             event_source_open(
-                &uuid as *const uuid_t,
+                &uuid as *const Uuid,
                 evt_name.as_ptr(),
                 evt_name.to_bytes_with_nul().len(),
                 0, /* reserved flag MBZ */

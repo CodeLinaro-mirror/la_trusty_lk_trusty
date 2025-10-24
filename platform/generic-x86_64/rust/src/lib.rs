@@ -25,8 +25,10 @@
 #![feature(cfg_version)]
 // C string literals were stabilized in Rust 1.77
 #![cfg_attr(not(version("1.77")), feature(c_str_literals))]
-
-use acpi::{AcpiHandler, AcpiTables, PhysicalMapping};
+use acpi::aml::AmlError;
+use acpi::rsdp::Rsdp;
+use acpi::sdt::mcfg;
+use acpi::{AcpiTables, Handle, Handler, PciAddress, PhysicalMapping};
 
 use rust_support::{
     init::lk_init_level,
@@ -43,7 +45,7 @@ const PAGE_MASK: usize = PAGE_SIZE as usize - 1;
 #[derive(Clone)]
 struct LkAcpiHandler;
 
-impl AcpiHandler for LkAcpiHandler {
+impl Handler for LkAcpiHandler {
     // SAFETY: map_physical_region get passed a valid physical address range
     // if the assumptions below are met. It returns a read-only mapping to
     // that region and the caller must not create any mutable references
@@ -77,12 +79,98 @@ impl AcpiHandler for LkAcpiHandler {
 
         let nonnullptr = NonNull::new(ptr.wrapping_add(offset) as _).unwrap();
 
-        PhysicalMapping::new(physical_address, nonnullptr, size, aligned_size - offset, Self)
+        PhysicalMapping {
+            physical_start: physical_address,
+            virtual_start: nonnullptr,
+            region_length: size,
+            mapped_length: aligned_size - offset,
+            handler: Self,
+        }
     }
     fn unmap_physical_region<T>(region: &PhysicalMapping<Self, T>) {
-        let ptr = region.virtual_start().as_ptr() as _;
+        let ptr = region.virtual_start.as_ptr() as _;
         // SAFETY:: ptr came from vmm_alloc_physical
         unsafe { vmm_free_region(vmm_get_kernel_aspace(), ptr) };
+    }
+
+    fn read_u8(&self, _: usize) -> u8 {
+        todo!("read_u8")
+    }
+    fn read_u16(&self, _: usize) -> u16 {
+        todo!("read_u16")
+    }
+    fn read_u32(&self, _: usize) -> u32 {
+        todo!("read_u32")
+    }
+    fn read_u64(&self, _: usize) -> u64 {
+        todo!("read_u64")
+    }
+    fn write_u8(&self, _: usize, _: u8) {
+        todo!("write_u8")
+    }
+    fn write_u16(&self, _: usize, _: u16) {
+        todo!("write_u16")
+    }
+    fn write_u32(&self, _: usize, _: u32) {
+        todo!("write_u32")
+    }
+    fn write_u64(&self, _: usize, _: u64) {
+        todo!("write_u64")
+    }
+    fn read_io_u8(&self, _: u16) -> u8 {
+        todo!("read_io_u8")
+    }
+    fn read_io_u16(&self, _: u16) -> u16 {
+        todo!("read_io_u16")
+    }
+    fn read_io_u32(&self, _: u16) -> u32 {
+        todo!("read_io_u32")
+    }
+    fn write_io_u8(&self, _: u16, _: u8) {
+        todo!("write_io_u8")
+    }
+    fn write_io_u16(&self, _: u16, _: u16) {
+        todo!("write_io_u16")
+    }
+    fn write_io_u32(&self, _: u16, _: u32) {
+        todo!("write_io_u32")
+    }
+    fn read_pci_u8(&self, _: PciAddress, _: u16) -> u8 {
+        todo!("read_pci_u8")
+    }
+    fn read_pci_u16(&self, _: PciAddress, _: u16) -> u16 {
+        todo!("read_pci_u16")
+    }
+    fn read_pci_u32(&self, _: PciAddress, _: u16) -> u32 {
+        todo!("read_pci_u32")
+    }
+    fn write_pci_u8(&self, _: PciAddress, _: u16, _: u8) {
+        todo!("write_pci_u8")
+    }
+    fn write_pci_u16(&self, _: PciAddress, _: u16, _: u16) {
+        todo!("write_pci_u16")
+    }
+    fn write_pci_u32(&self, _: PciAddress, _: u16, _: u32) {
+        todo!("write_pci_u32")
+    }
+    fn nanos_since_boot(&self) -> u64 {
+        todo!("nanos_since_boot")
+    }
+    fn stall(&self, _: u64) {
+        todo!("stall")
+    }
+    fn sleep(&self, _: u64) {
+        todo!("sleep")
+    }
+    fn create_mutex(&self) -> Handle {
+        // todo!("create_mutex")
+        Handle(0) // TODO: fix this hack
+    }
+    fn acquire(&self, _: Handle, _: u16) -> Result<(), AmlError> {
+        todo!("acquire")
+    }
+    fn release(&self, _: Handle) {
+        todo!("release")
     }
 }
 
@@ -97,17 +185,25 @@ unsafe extern "C" fn platform_acpi_init_func(_level: c_uint) {
     // SAFETY: search_for_rsdp_bios searches for a RSDP on BIOS systems.
     // It is not safe to call on a UEFI system. crosvm currently emulates
     // a BIOS system.
-    let acpi_tables = match unsafe { AcpiTables::search_for_rsdp_bios(LkAcpiHandler) } {
-        Ok(acpi_tables) => acpi_tables,
+    let rsdp = match unsafe { Rsdp::search_for_on_bios(LkAcpiHandler) } {
+        Ok(rdsp) => rdsp,
         Err(error) => {
-            log::error!("search_for_rsdp_bios failed: {error:?}");
+            log::error!("Rsdp::search_for_on_bios failed: {error:?}");
             return;
         }
     };
-    let mcfg_table = match acpi_tables.find_table::<acpi::mcfg::Mcfg>() {
-        Ok(mcfg_table) => mcfg_table,
+
+    let acpi_tables = match AcpiTables::from_rsdp(LkAcpiHandler, rsdp.physical_start) {
+        Ok(acpi_tables) => acpi_tables,
         Err(error) => {
-            log::error!("filed to find mcfg_table: {error:?}");
+            log::error!("failed to construct ACPI tables: {error:?}");
+            return;
+        }
+    };
+    let mcfg_table = match acpi_tables.find_table::<mcfg::Mcfg>() {
+        Some(mcfg_table) => mcfg_table,
+        None => {
+            log::error!("failed to find mcfg table");
             return;
         }
     };
