@@ -36,6 +36,7 @@ MODULE_LIBRARY_DEPS += \
 	trusty/user/base/lib/trusty-std \
 	trusty/user/desktop/test/data \
 	trusty/kernel/lib/dtb_service/rust \
+	trusty/kernel/lib/shared/peer_id/rust \
 	trusty/kernel/lib/vmm_obj_service/rust \
 
 include make/library.mk

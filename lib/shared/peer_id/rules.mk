@@ -19,6 +19,7 @@ MODULE := $(LOCAL_DIR)
 
 MODULE_SRCS := \
 	$(LOCAL_DIR)/uuid.c \
+	$(LOCAL_DIR)/peer_id.c \
 
 MODULE_EXPORT_INCLUDES := \
 	$(LOCAL_DIR)/include \

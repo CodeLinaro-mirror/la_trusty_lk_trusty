@@ -23,6 +23,7 @@
 
 #pragma once
 
+#include <assert.h>
 #include <stdint.h>
 
 typedef struct uuid {
@@ -31,6 +32,10 @@ typedef struct uuid {
     uint16_t time_hi_and_version;
     uint8_t clock_seq_and_node[8];
 } uuid_t;
+
+static_assert(sizeof(struct uuid) == sizeof(uint32_t) + 2 * sizeof(uint16_t) +
+                                             8 * sizeof(uint8_t),
+              "struct uuid must not have implicit padding");
 
 #define UUID_INITIAL_VALUE(uuid) \
     {                            \

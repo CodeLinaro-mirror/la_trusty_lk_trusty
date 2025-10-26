@@ -34,6 +34,7 @@ MODULE_LIBRARY_DEPS += \
 	$(call FIND_CRATE,log) \
 	packages/modules/Virtualization/libs/libfdt \
 	trusty/kernel/lib/dtb_service/rust \
+	trusty/kernel/lib/shared/peer_id/rust \
 	trusty/kernel/lib/vmm_obj_service/rust \
 
 include make/library.mk
