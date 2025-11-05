@@ -35,6 +35,7 @@ use crate::sys::smc_ret18;
 use core::mem::MaybeUninit;
 use log::error;
 use peer_id::Uuid;
+use rust_support::mmu::ArchMmuFlags;
 use rust_support::paddr_t;
 use rust_support::status_t;
 use rust_support::Error as LkError;
@@ -171,12 +172,18 @@ pub unsafe fn mem_share_kernel_buffer(
     receiver_id: u16,
     paddr: paddr_t,
     num_ffa_pages: usize,
-    flags: u32,
+    arch_mmu_flags: ArchMmuFlags,
 ) -> Result<MemoryHandle, LkError> {
     let mut handle = 0;
     // SAFETY: Safety delegated to the caller. See function documentation for details.
     let rc = unsafe {
-        arm_ffa_mem_share_kernel_buffer(receiver_id, paddr, num_ffa_pages, flags, &raw mut handle)
+        arm_ffa_mem_share_kernel_buffer(
+            receiver_id,
+            paddr,
+            num_ffa_pages,
+            arch_mmu_flags.bits(),
+            &raw mut handle,
+        )
     };
     LkError::from_lk(rc)?;
     Ok(MemoryHandle(handle))
