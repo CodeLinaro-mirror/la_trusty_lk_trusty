@@ -51,7 +51,7 @@ static bool supports_rx_release = false;
 static bool console_log_is_unsupported;
 static mutex_t ffa_rxtx_buffer_lock = MUTEX_INITIAL_VALUE(ffa_rxtx_buffer_lock);
 #if ARCH_ARM64
-static bool send_direct_req2_is_unsupported;
+static bool send_direct_req2_is_supported;
 
 static struct bst_root arm_ffa_direct_req2_handler_tree =
         BST_ROOT_INITIAL_VALUE;
@@ -671,7 +671,7 @@ status_t arm_ffa_msg_send_direct_req2(
     uint32_t fid = SMC_FC64_FFA_MSG_SEND_DIRECT_REQ2;
     uint32_t sender_receiver_id = ((uint32_t)ffa_local_id << 16) | receiver_id;
 
-    if (send_direct_req2_is_unsupported) {
+    if (!send_direct_req2_is_supported) {
         return FFA_ERROR_NOT_SUPPORTED;
     }
 
@@ -694,7 +694,6 @@ status_t arm_ffa_msg_send_direct_req2(
     case SMC_FC_FFA_ERROR:
         switch ((int32_t)smc_ret.r2) {
         case FFA_ERROR_NOT_SUPPORTED:
-            send_direct_req2_is_unsupported = true;
             return ERR_NOT_SUPPORTED;
         case FFA_ERROR_INVALID_PARAMETERS:
             dprintf(CRITICAL, "Invalid parameters for direct request2\n");
@@ -704,7 +703,6 @@ status_t arm_ffa_msg_send_direct_req2(
         }
 
     case SMC_UNKNOWN:
-        send_direct_req2_is_unsupported = true;
         return ERR_NOT_SUPPORTED;
 
     case SMC_FC_FFA_INTERRUPT:
@@ -864,6 +862,24 @@ static status_t arm_ffa_mem_retrieve_req_is_implemented(
                 (features3 & FFA_FEATURES3_MEM_RETRIEVE_REQ_REFCOUNT_MASK) + 1;
     }
     *is_implemented = true;
+    return NO_ERROR;
+}
+
+static status_t arm_ffa_msg_send_direct_req2_is_implemented(
+        bool* is_implemented) {
+    bool is_implemented_val = false;
+    status_t res;
+
+    ASSERT(is_implemented);
+    res = arm_ffa_call_features(SMC_FC64_FFA_MSG_SEND_DIRECT_REQ2,
+                                &is_implemented_val, NULL, NULL);
+    if (res != NO_ERROR) {
+        TRACEF("Failed to query for feature FFA_MSG_SEND_DIRECT_REQ2, err = %d\n",
+               res);
+        return res;
+    }
+
+    *is_implemented = is_implemented_val;
     return NO_ERROR;
 }
 
@@ -1475,6 +1491,16 @@ static status_t arm_ffa_setup(void) {
         TRACEF("Warning FFA_MEM_RETRIEVE_REQ does not have 64 bit reference count (%zu)\n",
                ref_count_num_bits);
     }
+
+#if ARCH_ARM64
+    res = arm_ffa_msg_send_direct_req2_is_implemented(&is_implemented);
+    if (res != NO_ERROR) {
+        TRACEF("Error checking if FFA_MSG_SEND_DIRECT_REQ2 is implemented (err=%d)\n",
+               res);
+        return res;
+    }
+    send_direct_req2_is_supported = is_implemented;
+#endif
 
     ffa_buf_size = 1U << buf_size_log2;
     ASSERT((ffa_buf_size % FFA_PAGE_SIZE) == 0);
