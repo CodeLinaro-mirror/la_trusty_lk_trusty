@@ -967,7 +967,6 @@ static void arm_ffa_populate_share_tx_buffer(uint16_t receiver_id,
 
     memset(emad, 0, sizeof(struct ffa_emad));
     emad[0].mapd.endpoint_id = receiver_id;
-    permissions = FFA_MEM_PERM_NX;
     if (arch_mmu_flags & ARCH_MMU_FLAG_PERM_RO) {
         permissions |= FFA_MEM_PERM_RO;
     } else {
