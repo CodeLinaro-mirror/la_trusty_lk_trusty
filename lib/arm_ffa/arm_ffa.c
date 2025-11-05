@@ -940,7 +940,7 @@ static void arm_ffa_populate_share_tx_buffer(uint16_t receiver_id,
     }
 
     req->memory_region_attributes = attributes;
-    req->flags = FFA_MTD_FLAG_TYPE_SHARE_MEMORY;
+    req->flags = 0;
     /* We must use the same tag as the one used by the receiver to share . */
     req->tag = tag;
     /* MBZ for MEM_SHARE */
