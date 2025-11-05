@@ -160,6 +160,11 @@ enum arm_ffa_init_state arm_ffa_get_init_state(void) {
     return ffa_init_state;
 }
 
+uint32_t arm_ffa_get_version(void) {
+    DEBUG_ASSERT(arm_ffa_get_init_state() == ARM_FFA_INIT_SUCCESS);
+    return ffa_version;
+}
+
 static status_t arm_ffa_call_id_get(uint16_t* id) {
     struct smc_ret8 smc_ret;
 
