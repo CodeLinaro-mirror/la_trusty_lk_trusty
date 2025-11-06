@@ -23,6 +23,7 @@
 
 #![no_std]
 
+use crate::sys::arm_ffa_get_init_state;
 use crate::sys::arm_ffa_mem_reclaim;
 use crate::sys::arm_ffa_mem_share_kernel_buffer;
 use crate::sys::arm_ffa_msg_send_direct_req2;
@@ -37,6 +38,7 @@ use rust_support::status_t;
 use rust_support::Error as LkError;
 use zerocopy::FromZeros;
 
+pub use crate::sys::arm_ffa_init_state as FFAInitState;
 pub use crate::sys::arm_ffa_partition_info_get_count;
 pub use crate::sys::arm_ffa_partition_info_get_desc;
 pub use crate::sys::ffa_part_info_desc as FFAPartInfoDesc;
@@ -75,6 +77,13 @@ impl MemoryHandle {
 pub struct DirectResp2 {
     pub sender_id: EndpointID,
     pub params: [u64; ARM_FFA_MSG_EXTENDED_ARGS_COUNT],
+}
+
+pub fn get_init_state() -> FFAInitState {
+    // SAFETY: This function only reads a static which is only written to once during an LK init
+    // hook. LK init hooks run sequentially so it has no safety requirements to avoid data races
+    // when reading from this variable.
+    unsafe { arm_ffa_get_init_state() }
 }
 
 /// Register a callback for a given FFA endpoint service.

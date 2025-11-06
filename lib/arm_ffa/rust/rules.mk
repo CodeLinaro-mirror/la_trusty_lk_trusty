@@ -43,6 +43,7 @@ MODULE_DEPS := \
 	$(call FIND_CRATE,zerocopy) \
 
 MODULE_BINDGEN_ALLOW_FUNCTIONS := \
+	arm_ffa_get_init_state \
 	arm_ffa_mem_reclaim \
 	arm_ffa_mem_share_kernel_buffer \
 	arm_ffa_msg_send_direct_req2 \
@@ -51,6 +52,7 @@ MODULE_BINDGEN_ALLOW_FUNCTIONS := \
 	arm_ffa_register_direct_req2_handler \
 
 MODULE_BINDGEN_ALLOW_TYPES := \
+	arm_ffa_init \
 	ffa_part_info_desc \
 
 MODULE_BINDGEN_ALLOW_VARS := \
@@ -63,6 +65,7 @@ ZEROCOPY_DERIVES := \
 	zerocopy::FromBytes,zerocopy::Immutable,zerocopy::KnownLayout \
 
 MODULE_BINDGEN_FLAGS += \
+	--rustified-enum arm_ffa_init_state \
 	--with-derive-custom="ffa_part_info_desc=$(ZEROCOPY_DERIVES)" \
 	--with-derive-custom="ffa_part_info_desc__bindgen_ty_1=$(ZEROCOPY_DERIVES)" \
 	--with-derive-custom="smc_ret18=$(ZEROCOPY_DERIVES)" \
