@@ -160,6 +160,11 @@ enum arm_ffa_init_state arm_ffa_get_init_state(void) {
     return ffa_init_state;
 }
 
+uint32_t arm_ffa_get_version(void) {
+    DEBUG_ASSERT(arm_ffa_get_init_state() == ARM_FFA_INIT_SUCCESS);
+    return ffa_version;
+}
+
 static status_t arm_ffa_call_id_get(uint16_t* id) {
     struct smc_ret8 smc_ret;
 
@@ -940,7 +945,7 @@ static void arm_ffa_populate_share_tx_buffer(uint16_t receiver_id,
     }
 
     req->memory_region_attributes = attributes;
-    req->flags = FFA_MTD_FLAG_TYPE_SHARE_MEMORY;
+    req->flags = 0;
     /* We must use the same tag as the one used by the receiver to share . */
     req->tag = tag;
     /* MBZ for MEM_SHARE */
@@ -962,7 +967,6 @@ static void arm_ffa_populate_share_tx_buffer(uint16_t receiver_id,
 
     memset(emad, 0, sizeof(struct ffa_emad));
     emad[0].mapd.endpoint_id = receiver_id;
-    permissions = FFA_MEM_PERM_NX;
     if (arch_mmu_flags & ARCH_MMU_FLAG_PERM_RO) {
         permissions |= FFA_MEM_PERM_RO;
     } else {
