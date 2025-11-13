@@ -128,4 +128,10 @@ MODULE_DEPS += \
 
 endif
 
+ifeq (true,$(call TOBOOL,$(VSOCK_WITH_VIRTIO_PCI_DRIVER)))
+MODULE_DEPS += \
+	$(LOCAL_DIR)/rust \
+
+endif
+
 include make/module.mk
