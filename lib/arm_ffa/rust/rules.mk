@@ -44,6 +44,7 @@ MODULE_DEPS := \
 
 MODULE_BINDGEN_ALLOW_FUNCTIONS := \
 	arm_ffa_get_init_state \
+	arm_ffa_get_version \
 	arm_ffa_mem_reclaim \
 	arm_ffa_mem_share_kernel_buffer \
 	arm_ffa_msg_send_direct_req2 \

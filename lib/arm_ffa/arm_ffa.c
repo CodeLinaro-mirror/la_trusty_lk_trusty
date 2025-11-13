@@ -51,7 +51,7 @@ static bool supports_rx_release = false;
 static bool console_log_is_unsupported;
 static mutex_t ffa_rxtx_buffer_lock = MUTEX_INITIAL_VALUE(ffa_rxtx_buffer_lock);
 #if ARCH_ARM64
-static bool send_direct_req2_is_unsupported;
+static bool send_direct_req2_is_supported;
 
 static struct bst_root arm_ffa_direct_req2_handler_tree =
         BST_ROOT_INITIAL_VALUE;
@@ -158,6 +158,11 @@ status_t arm_ffa_handle_direct_req2(struct smc_ret18* regs) {
 
 enum arm_ffa_init_state arm_ffa_get_init_state(void) {
     return ffa_init_state;
+}
+
+uint32_t arm_ffa_get_version(void) {
+    DEBUG_ASSERT(arm_ffa_get_init_state() == ARM_FFA_INIT_SUCCESS);
+    return ffa_version;
 }
 
 static status_t arm_ffa_call_id_get(uint16_t* id) {
@@ -666,7 +671,7 @@ status_t arm_ffa_msg_send_direct_req2(
     uint32_t fid = SMC_FC64_FFA_MSG_SEND_DIRECT_REQ2;
     uint32_t sender_receiver_id = ((uint32_t)ffa_local_id << 16) | receiver_id;
 
-    if (send_direct_req2_is_unsupported) {
+    if (!send_direct_req2_is_supported) {
         return FFA_ERROR_NOT_SUPPORTED;
     }
 
@@ -689,7 +694,6 @@ status_t arm_ffa_msg_send_direct_req2(
     case SMC_FC_FFA_ERROR:
         switch ((int32_t)smc_ret.r2) {
         case FFA_ERROR_NOT_SUPPORTED:
-            send_direct_req2_is_unsupported = true;
             return ERR_NOT_SUPPORTED;
         case FFA_ERROR_INVALID_PARAMETERS:
             dprintf(CRITICAL, "Invalid parameters for direct request2\n");
@@ -699,7 +703,6 @@ status_t arm_ffa_msg_send_direct_req2(
         }
 
     case SMC_UNKNOWN:
-        send_direct_req2_is_unsupported = true;
         return ERR_NOT_SUPPORTED;
 
     case SMC_FC_FFA_INTERRUPT:
@@ -862,6 +865,24 @@ static status_t arm_ffa_mem_retrieve_req_is_implemented(
     return NO_ERROR;
 }
 
+static status_t arm_ffa_msg_send_direct_req2_is_implemented(
+        bool* is_implemented) {
+    bool is_implemented_val = false;
+    status_t res;
+
+    ASSERT(is_implemented);
+    res = arm_ffa_call_features(SMC_FC64_FFA_MSG_SEND_DIRECT_REQ2,
+                                &is_implemented_val, NULL, NULL);
+    if (res != NO_ERROR) {
+        TRACEF("Failed to query for feature FFA_MSG_SEND_DIRECT_REQ2, err = %d\n",
+               res);
+        return res;
+    }
+
+    *is_implemented = is_implemented_val;
+    return NO_ERROR;
+}
+
 /* Helper function to set up the tx buffer with standard values
    before calling FFA_MEM_RETRIEVE_REQ. */
 static void arm_ffa_populate_receive_req_tx_buffer(uint16_t sender_id,
@@ -940,7 +961,7 @@ static void arm_ffa_populate_share_tx_buffer(uint16_t receiver_id,
     }
 
     req->memory_region_attributes = attributes;
-    req->flags = FFA_MTD_FLAG_TYPE_SHARE_MEMORY;
+    req->flags = 0;
     /* We must use the same tag as the one used by the receiver to share . */
     req->tag = tag;
     /* MBZ for MEM_SHARE */
@@ -962,7 +983,6 @@ static void arm_ffa_populate_share_tx_buffer(uint16_t receiver_id,
 
     memset(emad, 0, sizeof(struct ffa_emad));
     emad[0].mapd.endpoint_id = receiver_id;
-    permissions = FFA_MEM_PERM_NX;
     if (arch_mmu_flags & ARCH_MMU_FLAG_PERM_RO) {
         permissions |= FFA_MEM_PERM_RO;
     } else {
@@ -1471,6 +1491,16 @@ static status_t arm_ffa_setup(void) {
         TRACEF("Warning FFA_MEM_RETRIEVE_REQ does not have 64 bit reference count (%zu)\n",
                ref_count_num_bits);
     }
+
+#if ARCH_ARM64
+    res = arm_ffa_msg_send_direct_req2_is_implemented(&is_implemented);
+    if (res != NO_ERROR) {
+        TRACEF("Error checking if FFA_MSG_SEND_DIRECT_REQ2 is implemented (err=%d)\n",
+               res);
+        return res;
+    }
+    send_direct_req2_is_supported = is_implemented;
+#endif
 
     ffa_buf_size = 1U << buf_size_log2;
     ASSERT((ffa_buf_size % FFA_PAGE_SIZE) == 0);
