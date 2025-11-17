@@ -121,10 +121,10 @@ MODULE_DEPS += \
 MODULE_DEFINES += MMIO_GUARD_ENABLED=1
 endif
 
-MAP_RESERVED_MEM_FROM_DT ?= false
-ifeq (true,$(call TOBOOL,$(MAP_RESERVED_MEM_FROM_DT)))
+MAP_DT_DATA_TO_USERSPACE  ?= false
+ifeq (true,$(call TOBOOL,$(MAP_DT_DATA_TO_USERSPACE)))
 MODULE_DEPS += \
-	trusty/kernel/platform/generic-arm64/map_reserved_mem \
+	trusty/kernel/platform/generic-arm64/map_dt_data \
 
 endif
 
