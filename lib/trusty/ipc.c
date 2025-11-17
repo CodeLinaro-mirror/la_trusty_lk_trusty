@@ -31,6 +31,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <trace.h>
+#include <uapi/trusty_peer_id.h>
 
 #include <kernel/event.h>
 #include <kernel/mutex.h>
@@ -1085,6 +1086,78 @@ err_accept:
     return (long)ret;
 }
 
+long __SYSCALL sys_accept2(uint32_t handle_id,
+                           user_addr_t user_peer_id,
+                           user_addr_t user_peer_id_size) {
+    struct uctx* ctx = current_uctx();
+    struct handle* phandle = NULL;
+    struct handle* chandle = NULL;
+    int ret;
+    handle_id_t new_id;
+    const uuid_t* peer_uuid_ptr;
+    uint32_t peer_id_size_in;
+
+    /* copy the size of the peer id from userspace */
+    ret = copy_from_user(&peer_id_size_in, user_peer_id_size, sizeof(uint32_t));
+    if (ret != NO_ERROR)
+        return ret;
+
+    /* return if the size is too small */
+    if (peer_id_size_in < sizeof(struct trusty_peer_id))
+        return ERR_INVALID_ARGS;
+
+    /* retrieve the handle from the user context */
+    ret = uctx_handle_get(ctx, handle_id, &phandle);
+    if (ret != NO_ERROR)
+        return ret;
+
+    /* accept the connection request */
+    ret = ipc_port_accept(phandle, &chandle, &peer_uuid_ptr);
+    if (ret != NO_ERROR)
+        goto err_accept;
+
+    /* install the returned handle into the user context */
+    ret = uctx_handle_install(ctx, chandle, &new_id);
+    if (ret != NO_ERROR)
+        goto err_install;
+
+    /*
+     * Make sure the size we got can fit a UUID peer id. In the future,
+     * size will be dynamic, depending on what `ipc_port_accept` returns.
+     */
+    if (peer_id_size_in < sizeof(struct trusty_peer_id_uuid)) {
+        ret = ERR_INVALID_ARGS;
+        goto err_id_copy;
+    }
+
+    /* copy the peer id into userspace */
+    const struct trusty_peer_id_uuid peer_id =
+            TRUSTY_PEER_ID_UUID_VALUE(*peer_uuid_ptr);
+    ret = copy_to_user(user_peer_id, &peer_id,
+                       sizeof(struct trusty_peer_id_uuid));
+    if (ret != NO_ERROR)
+        goto err_id_copy;
+
+    /* copy the peer id size into userspace */
+    const uint32_t peer_id_size_out = sizeof(struct trusty_peer_id_uuid);
+    ret = copy_to_user(user_peer_id_size, &peer_id_size_out, sizeof(uint32_t));
+    if (ret != NO_ERROR)
+        goto err_id_copy;
+
+    /* clean up */
+    handle_decref(chandle);
+    handle_decref(phandle);
+    return (long)new_id;
+
+err_id_copy:
+    uctx_handle_remove(ctx, new_id, NULL);
+err_install:
+    handle_decref(chandle);
+err_accept:
+    handle_decref(phandle);
+    return ret;
+}
+
 #else /* WITH_TRUSTY_IPC */
 
 long __SYSCALL sys_port_create(user_addr_t path,
@@ -1102,4 +1175,9 @@ long __SYSCALL sys_accept(uint32_t handle_id, uuid_t* peer_uuid) {
     return (long)ERR_NOT_SUPPORTED;
 }
 
+long __SYSCALL sys_accept2(uint32_t handle_id,
+                           user_addr_t user_peer_id,
+                           user_addr_t user_peer_id_size) {
+    return (long)ERR_NOT_SUPPORTED;
+}
 #endif /* WITH_TRUSTY_IPC */
