@@ -25,15 +25,17 @@ LOCAL_DIR := $(GET_LOCAL_DIR)
 
 MODULE := $(LOCAL_DIR)
 
-MODULE_CRATE_NAME := platform_generic_arm64_map_reserved_mem
+MODULE_CRATE_NAME := platform_generic_arm64_map_dt_data
 
 MODULE_SRCS += \
 	$(LOCAL_DIR)/src/lib.rs \
 
 MODULE_LIBRARY_DEPS += \
 	$(call FIND_CRATE,log) \
+	$(call FIND_CRATE,zerocopy) \
 	packages/modules/Virtualization/libs/libfdt \
 	trusty/kernel/lib/dtb_service/rust \
+	trusty/kernel/lib/shared/android_firmware \
 	trusty/kernel/lib/shared/peer_id/rust \
 	trusty/kernel/lib/vmm_obj_service/rust \
 
