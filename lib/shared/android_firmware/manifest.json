@@ -1,0 +1,6 @@
+{
+    "app_name": "android_firmware_tests",
+    "uuid": "0ae85a6f-c3d5-4270-a2e0-e546aa16b4f4",
+    "min_heap": 8192,
+    "min_stack": 16384
+}
