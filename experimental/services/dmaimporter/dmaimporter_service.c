@@ -643,7 +643,10 @@ static struct ktipc_server dmaimporter_ktipc_server =
 static void dmaimporter_ktipc_server_init(uint lvl) {
     int rc;
 
-    /* Initializing secure buffer range in pkvm*/
+#ifdef SECURE_BUFFER_SUPPORTED
+    /* Disabling call to SMC to initialize secure buffer until support to */
+    /* call custom SMCs is merged. */
+    /* Initializing secure buffer range in pkvm */
     struct mem_range range;
     rc = initialize_range(&range, SECURE_BUFFER_RANGE_START,
                           SECURE_BUFFER_RANGE_SIZE);
@@ -654,6 +657,7 @@ static void dmaimporter_ktipc_server_init(uint lvl) {
     if (rc < 0) {
         panic("Failed (%d) to initialize secure buffers\n", rc);
     }
+#endif
 
     rc = ktipc_server_start(&dmaimporter_ktipc_server);
     if (rc < 0) {
