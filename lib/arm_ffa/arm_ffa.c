@@ -672,7 +672,7 @@ status_t arm_ffa_msg_send_direct_req2(
     uint32_t sender_receiver_id = ((uint32_t)ffa_local_id << 16) | receiver_id;
 
     if (send_direct_req2_is_unsupported) {
-        return FFA_ERROR_NOT_SUPPORTED;
+        return ERR_NOT_SUPPORTED;
     }
 
     if (!args || !resp) {
