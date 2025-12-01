@@ -643,7 +643,7 @@ static struct ktipc_server dmaimporter_ktipc_server =
 static void dmaimporter_ktipc_server_init(uint lvl) {
     int rc;
 
-    /* Initializing secure buffer range in pkvm*/
+    /* Initializing secure buffer range in pkvm */
     struct mem_range range;
     rc = initialize_range(&range, SECURE_BUFFER_RANGE_START,
                           SECURE_BUFFER_RANGE_SIZE);
