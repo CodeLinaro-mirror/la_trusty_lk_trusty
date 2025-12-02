@@ -699,6 +699,9 @@ status_t arm_ffa_msg_send_direct_req2(
         case FFA_ERROR_INVALID_PARAMETERS:
             dprintf(CRITICAL, "Invalid parameters for direct request2\n");
             return ERR_INVALID_ARGS;
+        case FFA_ERROR_BUSY:
+            LTRACEF("FFA_MSG_SEND_DIRECT_REQ2 returned FFA_ERROR_BUSY\n");
+            return ERR_BUSY;
         default:
             return ERR_NOT_VALID;
         }
