@@ -55,8 +55,6 @@
 #define SMC_CUSTOM_VENDOR_MODULE 0x123
 
 #define DMAIMPORTER_SRV_NAME DMAIMPORTER_PORT
-#define NUM_HOST_SHARED_BUFFERS_MEMORY_AREAS 2
-#define NUM_SECURE_BUFFERS_MEMORY_AREAS 1
 
 /* definitions here give 64MB, defining as start and end to make clear that */
 /* it doesn't overlap the secure buffer area*/
@@ -88,7 +86,7 @@ struct dmaimporter_chan_ctx {
 };
 
 /* While we can calculate range_num_granules given the range_size, we store */
-/* the 3 to avoid constant recalcalation*/
+/* the 3 to avoid constant recalculation*/
 struct mem_range {
     uint64_t start_ipa;
     uint64_t size;
@@ -96,6 +94,7 @@ struct mem_range {
 };
 
 struct shared_memory_objects {
+    struct list_node node;
     struct obj_ref obj_ref;
     struct handle* handle;
     bool in_use;
@@ -131,17 +130,10 @@ static int initialize_range(struct mem_range* range,
     return NO_ERROR;
 }
 
-static void clear_range(struct mem_range* range) {
-    range->num_granules = 0;
-    range->start_ipa = 0;
-    range->size = 0;
-}
-
 typedef int (*acquire_release_pkvm_fp)(struct mem_range*);
 
 struct shared_memory_object_grp {
-    struct shared_memory_objects* sh_mem_ref;
-    size_t sh_mem_ref_size;
+    struct list_node* list;
     acquire_release_pkvm_fp acquire_pkvm;
     acquire_release_pkvm_fp release_pkvm;
 };
@@ -229,66 +221,21 @@ static int secure_buffer_release_pkvm(struct mem_range* range) {
     return NO_ERROR;
 }
 
-struct shared_memory_objects
-        host_buff_sh_mem_ref[NUM_HOST_SHARED_BUFFERS_MEMORY_AREAS];
-struct shared_memory_objects
-        sec_buff_sh_mem_ref[NUM_SECURE_BUFFERS_MEMORY_AREAS];
+static struct list_node host_buff_sh_mem_list =
+        LIST_INITIAL_VALUE(host_buff_sh_mem_list);
+
+static struct list_node sec_buff_sh_mem_list =
+        LIST_INITIAL_VALUE(sec_buff_sh_mem_list);
 
 static struct shared_memory_object_grp host_buffers = {
-        .sh_mem_ref = host_buff_sh_mem_ref,
-        .sh_mem_ref_size = NUM_HOST_SHARED_BUFFERS_MEMORY_AREAS,
+        .list = &host_buff_sh_mem_list,
         .acquire_pkvm = host_buffer_acquire_pkvm,
         .release_pkvm = host_buffer_release_pkvm};
 
 static struct shared_memory_object_grp secure_buffers = {
-        .sh_mem_ref = sec_buff_sh_mem_ref,
-        .sh_mem_ref_size = NUM_SECURE_BUFFERS_MEMORY_AREAS,
+        .list = &sec_buff_sh_mem_list,
         .acquire_pkvm = no_op_function_pkvm,
         .release_pkvm = secure_buffer_release_pkvm};
-
-static size_t get_shared_mem_obj_total_size(
-        struct shared_memory_object_grp* shared_mem_obj_grp) {
-    if (shared_mem_obj_grp == NULL) {
-        TRACEF("%s: received null shared_mem_obj_grp\n", __func__);
-        return 0;
-    }
-    return shared_mem_obj_grp->sh_mem_ref_size;
-}
-
-static struct shared_memory_objects* get_shared_mem_obj_ref(
-        struct shared_memory_object_grp* shared_mem_obj_grp,
-        size_t index) {
-    if (shared_mem_obj_grp == NULL) {
-        TRACEF("%s: received null shared_mem_obj_grp\n", __func__);
-        return NULL;
-    }
-    if (index >= shared_mem_obj_grp->sh_mem_ref_size) {
-        TRACEF("%s: index %zu out of range, max %zu\n", __func__, index,
-               shared_mem_obj_grp->sh_mem_ref_size);
-        return NULL;
-    }
-    if (!shared_mem_obj_grp->sh_mem_ref[index].in_use) {
-        // This element has not been initialized yet
-        return NULL;
-    }
-    return &(shared_mem_obj_grp->sh_mem_ref[index]);
-}
-
-static struct shared_memory_objects* peek_next_available_shared_mem_obj_ref(
-        struct shared_memory_object_grp* shared_mem_obj_grp) {
-    if (shared_mem_obj_grp == NULL) {
-        TRACEF("%s: received null shared_mem_obj_grp\n", __func__);
-        return NULL;
-    }
-    for (size_t index = 0; index < shared_mem_obj_grp->sh_mem_ref_size;
-         index++) {
-        if (!shared_mem_obj_grp->sh_mem_ref[index].in_use) {
-            // This element has not been initialized yet
-            return &(shared_mem_obj_grp->sh_mem_ref[index]);
-        }
-    }
-    return NULL;
-}
 
 static void mem_importer_obj_compat_destroy(struct vmm_obj* vmm_obj) {
     struct ext_mem_obj* obj = containerof(vmm_obj, struct ext_mem_obj, vmm_obj);
@@ -341,9 +288,10 @@ static int get_shared_mem_obj(uint64_t ipa,
         return ERR_INVALID_ARGS;
     }
     struct shared_memory_objects* sh_mem_obj;
+    struct shared_memory_objects* temp;
     /* Check if range overlaps with existing range */
-    for (size_t i = 0; i < get_shared_mem_obj_total_size(buffers); i++) {
-        sh_mem_obj = get_shared_mem_obj_ref(buffers, i);
+    list_for_every_entry_safe(buffers->list, sh_mem_obj, temp,
+                              struct shared_memory_objects, node) {
         if (sh_mem_obj == NULL) {
             continue;
         }
@@ -363,12 +311,6 @@ static int get_shared_mem_obj(uint64_t ipa,
             }
         }
     }
-    sh_mem_obj = peek_next_available_shared_mem_obj_ref(buffers);
-    if (sh_mem_obj == NULL) {
-        /* We do not have any more areas to hold memory buffers */
-        TRACEF("%s: run out of memory buffer areas\n", __func__);
-        return ERR_NO_MEMORY;
-    }
 
     // check requested size
     uint64_t granule_size = get_kvm_granule_size();
@@ -383,55 +325,69 @@ static int get_shared_mem_obj(uint64_t ipa,
         return ERR_INVALID_ARGS;
     }
 
+    /* Allocate a new shared mapped memory object reference */
+    struct shared_memory_objects* new_sh_mem_obj =
+            calloc(1, sizeof(*new_sh_mem_obj));
+    if (new_sh_mem_obj == NULL) {
+        /* We run out of memory to hold new mapped memory buffers */
+        TRACEF("%s: run out of memory buffer areas\n", __func__);
+        return ERR_NO_MEMORY;
+    }
+
     struct ext_mem_obj* obj;
     obj = malloc(sizeof(*obj) + ext_mem_obj_page_runs_size(1));
     if (!obj) {
         TRACEF("%s: failed to allocate ext_mem_obj\n", __func__);
+        free(new_sh_mem_obj);
         return ERR_NO_MEMORY;
     }
 
     uint arch_mmu_flags = 0;
     arch_mmu_flags |= ARCH_MMU_FLAG_NS | ARCH_MMU_FLAG_PERM_NO_EXECUTE;
-    ext_mem_obj_initialize(obj, &(sh_mem_obj->obj_ref), MEM_OBJ_ID, 0,
+    ext_mem_obj_initialize(obj, &(new_sh_mem_obj->obj_ref), MEM_OBJ_ID, 0,
                            &mem_importer_obj_compat_ops, arch_mmu_flags, 1);
     obj->page_runs[0].paddr = ipa;
     obj->page_runs[0].size = size;
 
     int rc = memref_create_from_vmm_obj(
             &obj->vmm_obj, 0, size, MMAP_FLAG_PROT_READ | MMAP_FLAG_PROT_WRITE,
-            &sh_mem_obj->handle);
+            &new_sh_mem_obj->handle);
 
     if (rc != NO_ERROR) {
         TRACEF("%s: failed (%d) to create meref \n", __func__, rc);
         // TODO: Check if this is enough to clean all our resources
         free(obj);
+        free(new_sh_mem_obj);
         return rc;
     }
 
     /* Sharing back area so Android side can also access buffer */
     /* We have alreasy checked that size is multiple of granule_size */
-    rc = initialize_range(&(sh_mem_obj->range), ipa, size);
+    rc = initialize_range(&(new_sh_mem_obj->range), ipa, size);
     if (rc != NO_ERROR) {
         TRACEF("%s: failed (%d) to initialize range \n", __func__, rc);
         // TODO: Check if this is enough to clean all our resources
         free(obj);
+        free(new_sh_mem_obj);
         return rc;
     }
 
     TRACEF("%s: sharing %ld granules at address %lx\n", __func__,
-           sh_mem_obj->range.num_granules, ipa);
+           new_sh_mem_obj->range.num_granules, ipa);
 
-    int acquire_res = buffers->acquire_pkvm(&(sh_mem_obj->range));
+    int acquire_res = buffers->acquire_pkvm(&(new_sh_mem_obj->range));
 
     if (acquire_res != NO_ERROR) {
         TRACEF("%s: ARM_SMCCC_MEM_SHARE failed\n", __func__);
-        handle_close(sh_mem_obj->handle);
-        clear_range(&(sh_mem_obj->range));
+        handle_close(new_sh_mem_obj->handle);
+        free(new_sh_mem_obj);
         return ERR_BAD_STATE;
     }
-    sh_mem_obj->range.size = size;
-    sh_mem_obj->in_use = true;
-    *shared_mem_obj = sh_mem_obj;
+    new_sh_mem_obj->range.size = size;
+    new_sh_mem_obj->in_use = true;
+    *shared_mem_obj = new_sh_mem_obj;
+
+    list_add_tail(buffers->list, &new_sh_mem_obj->node);
 
     return NO_ERROR;
 }
@@ -509,17 +465,16 @@ static int dmaimporter_handle_msg(const struct ktipc_port* port,
     ctx->req_ipa = req.ipa;
     ctx->req_handle = handles[0];
 
+    struct shared_memory_objects* sh_mem_obj = NULL;
+
     switch (ctx->req_cmd) {
     case MAP_IPA:
-        /* Next line removes a warning that complains about labels followed */
-        /* by a declaration are an extension only available in C23*/
-        {
-        }
-        struct shared_memory_objects* sh_mem_obj;
         ctx->error =
                 get_shared_mem_obj(ctx->req_ipa, ctx->req_size, &sh_mem_obj);
 
-        ctx->res_handle[0] = sh_mem_obj->handle;
+        if ((ctx->error == NO_ERROR) && (sh_mem_obj != NULL)) {
+            ctx->res_handle[0] = sh_mem_obj->handle;
+        }
         break;
     case RELEASE_IPA:
         TRACEF("%s: RELEASE_IPA with handle %p and ipa 0x%lx called\n",
@@ -530,9 +485,10 @@ static int dmaimporter_handle_msg(const struct ktipc_port* port,
             return ctx->error;
         }
         ctx->error = ERR_NOT_FOUND;
-        for (size_t i = 0; i < get_shared_mem_obj_total_size(buffers); i++) {
-            struct shared_memory_objects* sh_mem_obj =
-                    get_shared_mem_obj_ref(buffers, i);
+        struct shared_memory_objects* temp;
+        /* Check if range overlaps with existing range */
+        list_for_every_entry_safe(buffers->list, sh_mem_obj, temp,
+                                  struct shared_memory_objects, node) {
             if (sh_mem_obj == NULL) {
                 continue;
             }
@@ -546,8 +502,9 @@ static int dmaimporter_handle_msg(const struct ktipc_port* port,
                     /* relinquish call succeeded */
                     handle_close(sh_mem_obj->handle);
                     sh_mem_obj->handle = NULL;
-                    clear_range(&(sh_mem_obj->range));
                     sh_mem_obj->in_use = false;
+                    list_delete(&sh_mem_obj->node);
+                    free(sh_mem_obj);
                     ctx->error = NO_ERROR;
                     /*
                      * ext mem object will be destroyed once all opened
