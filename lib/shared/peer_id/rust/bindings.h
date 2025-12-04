@@ -16,6 +16,7 @@
 
 /* Aggregates headers to generate Rust bindings for the trusty-sys crate */
 
+#include <lib/trusty/uuid.h>
 #include <trusty/uuid.h>
 #include <uapi/trusty_peer_id.h>
 #include <uapi/trusty_uuid.h>

@@ -128,19 +128,50 @@ pub fn share_sized_buffer(
     let aligned_size = (size + offset).next_multiple_of(PAGE_SIZE as usize);
 
     let mut phys_page_array = VmmPageArray::new_physical(port, aligned_ptr, aligned_size, 0, 0)?;
+    share_slice(&phys_page_array.as_mut_slice()[offset..offset + size], align_log2, port, acl)
+}
 
+/// Shares a slice with the TAs specified in acl. The buffer is copied to new pages and prefixed
+/// with size of the passed in data as a usize. This size will differ from that provided by
+/// vmm_obj_service_create_ro and vmm_obj_map_ro as those function operate in increments of
+/// PAGE_SIZE.
+///
+/// # Arguments
+///
+/// * `buffer` - a buffer to share with TAs.
+/// * `size` - size of buffer.
+/// * `align_log2` - alignment to use for the start of the destination data.
+/// * `port` - a tipc port name for TAs to request the mapped buffer.
+/// * `acl` - a ktipc_port_acl specifying which trust zones may connect and which apps may connect.
+///     If uuids is empty, any app may connect.
+///
+pub fn share_slice(
+    buffer: &[u8],
+    align_log2: u8,
+    port: &'static CStr,
+    acl: &'static ktipc_port_acl,
+) -> Result<(), Error> {
     let align = 1usize << align_log2;
     let dst_data_start = HDR_SIZE.next_multiple_of(align);
-    let dst_size = (size + dst_data_start).next_multiple_of(PAGE_SIZE as usize);
+    let dst_size = (buffer.len() + dst_data_start).next_multiple_of(PAGE_SIZE as usize);
 
     let mut page_array = VmmPageArray::new(port, dst_size, 0, 0)?;
-    let header = VmmObjServiceHeader { data_start: dst_data_start as u32, size: size as u32 };
+    let header =
+        VmmObjServiceHeader { data_start: dst_data_start as u32, size: buffer.len() as u32 };
     page_array.as_mut_slice()[..HDR_SIZE].copy_from_slice(header.as_bytes());
-    page_array.as_mut_slice()[dst_data_start..size + dst_data_start]
-        .copy_from_slice(&phys_page_array.as_mut_slice()[offset..offset + size]);
+    page_array.as_mut_slice()[dst_data_start..buffer.len() + dst_data_start]
+        .copy_from_slice(buffer);
 
     let slice = VmmObj::new(page_array)?;
+    share(slice, dst_size, port, acl)
+}
 
+fn share(
+    slice: Pin<Box<VmmObj>>,
+    size: usize,
+    port: &'static CStr,
+    acl: &'static ktipc_port_acl,
+) -> Result<(), Error> {
     let srv = ktipc_server_new(port);
     // srv becomes owned by a new thread in ktipc_server_start, so leak the box to ensure Rust
     // doesn't deallocate it.
@@ -153,7 +184,7 @@ pub fn share_sized_buffer(
         Error::from_lk(rc)?;
     }
 
-    let mut svc = create_obj_service_ro(port, acl, &slice.slice, dst_size)?;
+    let mut svc = create_obj_service_ro(port, acl, &slice.slice, size)?;
 
     // SAFETY: vmm_obj_service_add add a new service (svc) to the ktipc server (srv). srv has
     // already been moved to its own thread and svc now becomes owned by srv.

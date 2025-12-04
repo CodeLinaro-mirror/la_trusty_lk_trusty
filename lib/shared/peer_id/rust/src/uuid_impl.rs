@@ -16,11 +16,9 @@
 
 use crate::sys;
 use core::num::ParseIntError;
-use zerocopy::{FromBytes as _, Immutable, IntoBytes};
+use zerocopy::FromBytes as _;
 
-/// Trusty APP UUID
-#[derive(Clone, Eq, IntoBytes, Immutable, PartialEq)]
-pub struct Uuid(sys::uuid);
+pub type Uuid = sys::uuid;
 
 #[derive(Debug)]
 pub struct UuidFromBytesError {
@@ -38,7 +36,7 @@ pub enum UuidFromStrError {
     OddHexStringSize(usize),
 }
 
-impl Uuid {
+impl sys::uuid {
     pub const UUID_BYTE_LEN: usize = core::mem::size_of::<sys::uuid>();
     // UUID_STR_SIZE is a u32, conversion to usize is correct on our targeted architectures
     // Subtracting 1 from UUID_STR_SIZE because we don't need the null terminator on the RUST
@@ -53,7 +51,7 @@ impl Uuid {
         time_hi_and_version: u16,
         clock_seq_and_node: [u8; 8],
     ) -> Self {
-        Uuid(sys::uuid { time_low, time_mid, time_hi_and_version, clock_seq_and_node })
+        sys::uuid { time_low, time_mid, time_hi_and_version, clock_seq_and_node }
     }
 
     pub fn from_bytes(bytes: &[u8; Self::UUID_BYTE_LEN]) -> Self {
@@ -63,18 +61,7 @@ impl Uuid {
     }
 
     pub fn try_from_bytes(bytes: &[u8]) -> Result<Self, UuidFromBytesError> {
-        match sys::uuid::read_from_bytes(bytes) {
-            Ok(uuid) => Ok(Uuid(uuid)),
-            Err(_) => Err(UuidFromBytesError { actual: bytes.len() }),
-        }
-    }
-
-    pub fn as_ptr(&self) -> *const sys::uuid {
-        &self.0
-    }
-
-    pub fn as_mut_ptr(&mut self) -> *mut sys::uuid {
-        &mut self.0
+        sys::uuid::read_from_bytes(bytes).map_err(|_| UuidFromBytesError { actual: bytes.len() })
     }
 
     pub fn new_from_string(uuid_str: &str) -> Result<Self, UuidFromStrError> {
@@ -89,7 +76,7 @@ impl Uuid {
             conversion_fn(uuid_element, 16).map_err(UuidFromStrError::ParseIntError)
         }
         // Splitting a string into chunks using only std Rust facilities is not stable yet, so
-        // providing a function for `Uuid` usage until it is stabilized.
+        // providing a function for `uuid` usage until it is stabilized.
         fn split_convert_string_byte_chunks(
             string_to_split: &str,
             result_buffer: &mut [u8],
@@ -162,16 +149,24 @@ impl Uuid {
         split_convert_string_byte_chunks(node, &mut clock_seq_and_node[2..])?;
         Ok(Self::new(time_low, time_mid, time_hi_and_version, clock_seq_and_node))
     }
+
+    /// Gets a reference to a UUID identifying the kernel.
+    pub fn kernel() -> &'static Self {
+        // SAFETY: This is a bindgen-generated static which is known to be constant
+        unsafe { &crate::sys::kernel_uuid }
+    }
+
+    /// Gets a reference to a zero-initialized UUID.
+    pub fn zero() -> &'static Self {
+        // SAFETY: This is a bindgen-generated static which is known to be constant
+        unsafe { &crate::sys::zero_uuid }
+    }
 }
 
-impl core::fmt::Debug for Uuid {
+impl core::fmt::Debug for sys::uuid {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(
-            f,
-            "{:08x}-{:04x}-{:04x}-",
-            self.0.time_low, self.0.time_mid, self.0.time_hi_and_version
-        )?;
-        for (idx, b) in self.0.clock_seq_and_node.iter().enumerate() {
+        write!(f, "{:08x}-{:04x}-{:04x}-", self.time_low, self.time_mid, self.time_hi_and_version)?;
+        for (idx, b) in self.clock_seq_and_node.iter().enumerate() {
             write!(f, "{b:02x}")?;
             if idx == 1 {
                 write!(f, "-")?;
@@ -181,19 +176,7 @@ impl core::fmt::Debug for Uuid {
     }
 }
 
-impl From<sys::uuid> for Uuid {
-    fn from(uuid: sys::uuid) -> Self {
-        Self(uuid)
-    }
-}
-
-impl core::convert::AsRef<sys::uuid> for Uuid {
-    fn as_ref(&self) -> &sys::uuid {
-        &self.0
-    }
-}
-
-impl core::fmt::Display for Uuid {
+impl core::fmt::Display for sys::uuid {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "{self:?}")
     }

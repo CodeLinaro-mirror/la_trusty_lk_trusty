@@ -14,8 +14,10 @@
  * limitations under the License.
  */
 
-use crate::sys::{trusty_peer_id, trusty_peer_id_kind_t, trusty_peer_id_storage};
-use zerocopy::IntoBytes;
+use crate::sys::{
+    trusty_peer_id, trusty_peer_id_kind_t, trusty_peer_id_storage, TRUSTY_PEER_ID_KIND_INVALID,
+};
+use zerocopy::{FromZeros, IntoBytes};
 
 /// Reference to a generic `trusty_peer_id` whose size is known at runtime.
 ///
@@ -34,7 +36,13 @@ pub struct TrustyPeerIdRef<'a> {
 /// `trusty_peer_id` it holds.
 pub struct TrustyPeerIdStorageSized {
     inner: trusty_peer_id_storage,
-    len: usize,
+    /// Not using `usize` because:
+    ///   1. `accept2` syscall takes a `*mut u32` argument, with which it expects to be able to
+    ///      a. read the size of the peer ID buffer passed in, and to
+    ///      b. write the size of the peer ID written to that buffer.
+    ///   2. `len` will always be smaller than `size_of::<trusty_peer_id_storage>()`, which should
+    ///      easily fit inside `u32`.
+    len: u32,
 }
 
 /// Trait that marks a type as a kind of `trusty_peer_id`. Provides info to convert back and forth
@@ -211,7 +219,32 @@ impl<'a> TrustyPeerIdRef<'a> {
 }
 
 impl TrustyPeerIdStorageSized {
-    const MAX_LEN: usize = core::mem::size_of::<trusty_peer_id_storage>();
+    const MAX_LEN: u32 = core::mem::size_of::<trusty_peer_id_storage>() as u32;
+
+    /// Create a new `trusty_peer_id` owned storage, ready to be written to.
+    ///
+    /// The storage will contain an invalid peer ID, and the size will be the size of the largest
+    /// peer ID this storage can fit.
+    ///
+    /// Trying to use the contained, invalid peer ID will result in an error; the intended use of
+    /// this function to overwrite it immediately:
+    ///
+    /// ```
+    /// let id = TrustyPeerIdStorageSized::invalid();
+    /// let (id_ptr, len_ptr) = id.as_ptrs();
+    /// let rc = unsafe { accept2(handle, id_ptr, len_ptr) };
+    /// assert!(rc >= 0);
+    /// let id = id.as_generic();
+    /// ```
+    pub fn invalid() -> Self {
+        Self {
+            inner: trusty_peer_id_storage {
+                kind: TRUSTY_PEER_ID_KIND_INVALID,
+                data: FromZeros::new_zeroed(),
+            },
+            len: Self::MAX_LEN,
+        }
+    }
 
     /// Copy the referent of a generic `trusty_peer_id` into owned storage.
     ///
@@ -222,7 +255,10 @@ impl TrustyPeerIdStorageSized {
     /// large enough to fit any ID type that it may be used with.
     pub fn from_generic(id: TrustyPeerIdRef<'_>) -> Self {
         assert!(
-            id.len <= Self::MAX_LEN,
+            id.len
+                <= Self::MAX_LEN
+                    .try_into()
+                    .expect("usize is wider or equal to u32 on our platforms."),
             "Generic id (kind: {}) too long. Has {} bytes but trusty_peer_id_storage only fits {}.",
             id.kind(),
             id.len,
@@ -230,8 +266,10 @@ impl TrustyPeerIdStorageSized {
         );
 
         let data = id.data();
-        let mut result =
-            Self { inner: trusty_peer_id_storage { kind: id.kind(), data: [0; 16] }, len: id.len };
+        let mut result = Self {
+            inner: trusty_peer_id_storage { kind: id.kind(), data: FromZeros::new_zeroed() },
+            len: id.len.try_into().expect("Just checked that len <= Self::MAX_LEN, which is u32."),
+        };
         result.inner.data.as_mut_bytes()[..data.len()].copy_from_slice(data);
         result
     }
@@ -265,9 +303,26 @@ impl TrustyPeerIdStorageSized {
             bytes.len()
         );
 
-        let mut result = Self { inner: zerocopy::FromZeros::new_zeroed(), len: bytes.len() };
+        let mut result = Self {
+            inner: zerocopy::FromZeros::new_zeroed(),
+            len: bytes
+                .len()
+                .try_into()
+                .expect("Just checked that len <= Self::MAX_LEN, which is u32."),
+        };
         result.inner.as_mut_bytes()[..bytes.len()].copy_from_slice(bytes);
         result
+    }
+
+    /// Gets pointers to the internals of this `TrustyPeerIdStorageSized`.
+    ///
+    /// Callers are responsible for upholding `TrustyPeerIdStorageSized` invariants, which are that
+    /// for `let (id_ptr, len_ptr) = id.as_ptrs()`
+    ///   1. `*id_ptr` must be a `trusty_peer_id` with dynamic size less than or equal to the size
+    ///      of `trusty_peer_id_storage`, and that
+    ///   2. `*len_ptr` must be the dynamic size of `*id_ptr`.
+    pub fn as_ptrs(&mut self) -> (*mut trusty_peer_id, *mut u32) {
+        (core::ptr::from_mut(&mut self.inner).cast(), core::ptr::from_mut(&mut self.len))
     }
 
     /// Get a generic reference to the stored ID.
@@ -279,11 +334,12 @@ impl TrustyPeerIdStorageSized {
         //   pointer deref invariants hold because we constructed this pointer from a shared
         //   reference with the same lifetime  as what we're returning.
         let header = unsafe { &*p };
+        let len = self.len.try_into().expect("usize is wider or equal to u32 on our platforms.");
 
         // Safety:
         //   `TrustyPeerIdStorageSized` is always constructed with a self.len that accurately
         //   describes the runtime size of `self.inner`.
-        unsafe { TrustyPeerIdRef::from_raw_parts(header, self.len) }
+        unsafe { TrustyPeerIdRef::from_raw_parts(header, len) }
     }
 
     /// Trys to get a reference to the stored ID and cast it to the concrete type `T`.
