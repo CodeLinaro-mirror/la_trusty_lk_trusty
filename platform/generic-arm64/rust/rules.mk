@@ -10,6 +10,8 @@ MODULE_SRCS += \
 MODULE_LIBRARY_DEPS += \
 	$(call FIND_CRATE,log) \
 	$(LKROOT)/dev/virtio/vsock-rust \
+	packages/modules/Virtualization/libs/libfdt \
 	trusty/kernel/lib/dtb_service/rust \
+	trusty/user/base/lib/liballoc-rust \
 
 include make/library.mk
