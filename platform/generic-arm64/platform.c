@@ -33,7 +33,6 @@
 #include <string.h>
 #include <sys/types.h>
 #if ARM64_BOOT_PROTOCOL_X0_DTB
-#include <vsock/vsock.h>
 #if MMIO_GUARD_ENABLED
 #include <lib/libhypervisor/libhypervisor.h>
 #endif
