@@ -1577,7 +1577,6 @@ err_alloc_tx:
     return res;
 }
 
-#if TRUSTY_VM_GUEST
 /*
  * If num_desc is zero, return number of descriptors in count_out.
  * If num_desc is non-zero, retrieve descriptors in ffa_rx and return the number
@@ -1719,7 +1718,6 @@ err_not_enough_buffer:
     arm_ffa_rx_release();
     return res;
 }
-#endif
 
 int32_t arm_ffa_get_id(void) {
     switch (ffa_init_state) {
