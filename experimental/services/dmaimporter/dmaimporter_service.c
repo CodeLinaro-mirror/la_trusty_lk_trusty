@@ -64,7 +64,7 @@
     (HOST_SHARED_BUFFER_RANGE_END - HOST_SHARED_BUFFER_RANGE_START)
 
 #define SECURE_BUFFER_RANGE_START 0x90000000
-#define SECURE_BUFFER_RANGE_SIZE (4 * 1024 * 1024)
+#define SECURE_BUFFER_RANGE_SIZE (64 * 1024 * 1024)
 #define SECURE_BUFFER_RANGE_END \
     (SECURE_BUFFER_RANGE_START + SECURE_BUFFER_RANGE_SIZE)
 
@@ -202,6 +202,8 @@ static int no_op_function_pkvm(struct mem_range* range) {
 /* Function that needs to be called once when the driver is initialized. */
 /* It initialize the area to be used for secure buffers. */
 static int secure_buffer_initialize_pkvm(struct mem_range* range) {
+    TRACEF("%s: Initializing %lu granules of secure buffer at address 0x%lx\n",
+           __func__, range->num_granules, range->start_ipa);
     struct smc_ret8 res = smc8(SMC_CUSTOM_VENDOR_MODULE, range->start_ipa,
                                range->num_granules, 0, 0, 0, 0, 0);
     if (res.r0 != 0) {
