@@ -23,6 +23,9 @@
 
 #![no_std]
 
+use crate::sys::arm_ffa_get_init_state;
+use crate::sys::arm_ffa_get_version;
+use crate::sys::arm_ffa_init_state;
 use crate::sys::arm_ffa_mem_reclaim;
 use crate::sys::arm_ffa_mem_share_kernel_buffer;
 use crate::sys::arm_ffa_msg_send_direct_req2;
@@ -32,6 +35,7 @@ use crate::sys::smc_ret18;
 use core::mem::MaybeUninit;
 use log::error;
 use peer_id::Uuid;
+use rust_support::mmu::ArchMmuFlags;
 use rust_support::paddr_t;
 use rust_support::status_t;
 use rust_support::Error as LkError;
@@ -75,6 +79,34 @@ impl MemoryHandle {
 pub struct DirectResp2 {
     pub sender_id: EndpointID,
     pub params: [u64; ARM_FFA_MSG_EXTENDED_ARGS_COUNT],
+}
+
+#[derive(Debug)]
+pub enum FFAInitState {
+    Uninit,
+    InitSuccess { major_version: u16, minor_version: u16 },
+    InitFailed,
+}
+
+pub fn get_init_state() -> FFAInitState {
+    // SAFETY: This function only reads a static which is only written to once during an LK init
+    // hook. LK init hooks run sequentially so it has no safety requirements to avoid data races
+    // when reading from this variable.
+    let init_state = unsafe { arm_ffa_get_init_state() };
+    match init_state {
+        arm_ffa_init_state::ARM_FFA_INIT_FAILED => FFAInitState::InitFailed,
+        arm_ffa_init_state::ARM_FFA_INIT_UNINIT => FFAInitState::Uninit,
+        arm_ffa_init_state::ARM_FFA_INIT_SUCCESS => {
+            // SAFETY: This function reads a static which is only written to once during an LK init
+            // hook. LK init hooks run sequentially so it has no safety requirements to avoid data
+            // races when reading from this variable. We also ensured that arm_ffa_get_init_state
+            // returned success to avoid triggering an assert in this function.
+            let version = unsafe { arm_ffa_get_version() };
+            let major_version = (version >> 16) as u16;
+            let minor_version = (version & 0xFFFF) as u16;
+            FFAInitState::InitSuccess { major_version, minor_version }
+        }
+    }
 }
 
 /// Register a callback for a given FFA endpoint service.
@@ -140,12 +172,18 @@ pub unsafe fn mem_share_kernel_buffer(
     receiver_id: u16,
     paddr: paddr_t,
     num_ffa_pages: usize,
-    flags: u32,
+    arch_mmu_flags: ArchMmuFlags,
 ) -> Result<MemoryHandle, LkError> {
     let mut handle = 0;
     // SAFETY: Safety delegated to the caller. See function documentation for details.
     let rc = unsafe {
-        arm_ffa_mem_share_kernel_buffer(receiver_id, paddr, num_ffa_pages, flags, &raw mut handle)
+        arm_ffa_mem_share_kernel_buffer(
+            receiver_id,
+            paddr,
+            num_ffa_pages,
+            arch_mmu_flags.bits(),
+            &raw mut handle,
+        )
     };
     LkError::from_lk(rc)?;
     Ok(MemoryHandle(handle))

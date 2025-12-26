@@ -75,7 +75,7 @@ MODULE_DEPS += \
 
 # Increase stack size in VM builds for init hook thread for virtio-msg driver
 ifeq (true,$(call TOBOOL,$(TRUSTY_VM_GUEST)))
-PRIMARY_BOOTSTRAP2_STACK_SIZE ?= 8192
+PRIMARY_BOOTSTRAP2_STACK_SIZE ?= 12288
 endif
 # vsock-rust only supports aarch64 (and x86_64)
 MODULE_DEPS += \
@@ -125,6 +125,12 @@ MAP_RESERVED_MEM_FROM_DT ?= false
 ifeq (true,$(call TOBOOL,$(MAP_RESERVED_MEM_FROM_DT)))
 MODULE_DEPS += \
 	trusty/kernel/platform/generic-arm64/map_reserved_mem \
+
+endif
+
+ifeq (true,$(call TOBOOL,$(VSOCK_WITH_VIRTIO_PCI_DRIVER)))
+MODULE_DEPS += \
+	$(LOCAL_DIR)/rust \
 
 endif
 

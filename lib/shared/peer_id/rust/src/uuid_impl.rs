@@ -83,7 +83,7 @@ impl sys::uuid {
         ) -> Result<(), UuidFromStrError> {
             // Because our input is in hexadecimal format, to get a byte we need a string of size 2.
             let chunk_size = 2;
-            if (string_to_split.len() % chunk_size) != 0 {
+            if !string_to_split.len().is_multiple_of(chunk_size) {
                 return Err(UuidFromStrError::OddHexStringSize(string_to_split.len()));
             }
             let mut chunk;

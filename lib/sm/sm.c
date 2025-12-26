@@ -936,7 +936,7 @@ static void sm_ffa_loop(long ret, struct smc32_args* args) {
     struct smc_ret18 regs = {0};
     uint64_t extended_args[ARM_FFA_MSG_EXTENDED_ARGS_COUNT];
     STATIC_ASSERT(sizeof extended_args == sizeof regs.req2_params);
-    enum arm_ffa_init_state ffa_init_state = arm_ffa_init_state();
+    enum arm_ffa_init_state ffa_init_state = arm_ffa_get_init_state();
 
     if (atomic_load(&platform_halted)) {
         regs = arm_ffa_call_error(FFA_ERROR_ABORTED);
