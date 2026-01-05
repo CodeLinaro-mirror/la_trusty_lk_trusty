@@ -1,5 +1,4 @@
-#
-# Copyright (c) 2025, Google, Inc. All rights reserved
+# Copyright (c) 2022, Google Inc. All rights reserved
 #
 # Permission is hereby granted, free of charge, to any person obtaining
 # a copy of this software and associated documentation files
@@ -19,22 +18,18 @@
 # CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
 # TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 # SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-#
 
 LOCAL_DIR := $(GET_LOCAL_DIR)
 
 MODULE := $(LOCAL_DIR)
 
-MODULE_CRATE_NAME := platform_generic_arm64_map_reserved_mem
-
 MODULE_SRCS += \
-	$(LOCAL_DIR)/src/lib.rs \
+	$(LOCAL_DIR)/dmaimporter_service.c \
 
-MODULE_LIBRARY_DEPS += \
-	$(call FIND_CRATE,log) \
-	packages/modules/Virtualization/libs/libfdt \
-	trusty/kernel/lib/dtb_service/rust \
-	trusty/kernel/lib/shared/peer_id/rust \
-	trusty/kernel/lib/vmm_obj_service/rust \
+MODULE_DEPS += \
+	trusty/kernel/lib/extmem \
+	trusty/kernel/lib/ktipc \
+	trusty/kernel/lib/trusty \
+	trusty/user/base/experimental/interface/dmaimporter \
 
-include make/library.mk
+include make/module.mk

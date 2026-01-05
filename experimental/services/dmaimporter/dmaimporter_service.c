@@ -1,0 +1,629 @@
+/*
+ * Copyright (c) 2022, Google Inc. All rights reserved
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining
+ * a copy of this software and associated documentation files
+ * (the "Software"), to deal in the Software without restriction,
+ * including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software,
+ * and to permit persons to whom the Software is furnished to do so,
+ * subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be
+ * included in all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+ * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+ * MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+ * IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+ * CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+ * TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+ * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+
+#define LOCAL_TRACE 1
+
+#include <err.h>
+#include <inttypes.h>
+#include <lib/ktipc/ktipc.h>
+#include <lib/trusty/ipc.h>
+#include <lib/trusty/ipc_msg.h>
+#include <lib/trusty/uuid.h>
+#include <lk/init.h>
+#include <lk/list.h>
+#include <lk/trace.h>
+
+#include <interface/dmaimporter/dmaimporter.h>
+
+#include <lib/extmem/extmem.h>
+#include <lib/smc/smc.h>
+#include <lib/trusty/memref.h>
+#include <uapi/mm.h>
+
+/* Next hypercall code returns page but forces hypervisor/kernel to clear it */
+#define ARM_SMCCC_MEM_RELIQUINSH 0xc6000009 /* 0xc600_0009 */
+
+/* Next hypercall code returns page without clearing it */
+#define ARM_SMCCC_MEM_RELIQUINSH_NO_POISON 0xc600000c /* 0xc600_000c */
+
+#define ARM_SMCCC_KVM_FUNC_HYP_MEMINFO 0xc6000002 /* 0xc600_0002 */
+#define INVALID_PARAMETER ((uint64_t)-3)
+
+#define ARM_SMCCC_MEM_SHARE 0xc6000003   /* 0xc600_0003 */
+#define ARM_SMCCC_MEM_UNSHARE 0xc6000004 /* 0xc600_0004 */
+
+#define SMC_CUSTOM_VENDOR_MODULE 0x123
+
+#define DMAIMPORTER_SRV_NAME DMAIMPORTER_PORT
+
+/* definitions here give 64MB, defining as start and end to make clear that */
+/* it doesn't overlap the secure buffer area*/
+#define HOST_SHARED_BUFFER_RANGE_START 0x84000000
+#define HOST_SHARED_BUFFER_RANGE_END 0x88000000
+#define HOST_SHARED_BUFFER_RANGE_SIZE \
+    (HOST_SHARED_BUFFER_RANGE_END - HOST_SHARED_BUFFER_RANGE_START)
+
+#define SECURE_BUFFER_RANGE_START 0x90000000
+#define SECURE_BUFFER_RANGE_SIZE (4 * 1024 * 1024)
+#define SECURE_BUFFER_RANGE_END \
+    (SECURE_BUFFER_RANGE_START + SECURE_BUFFER_RANGE_SIZE)
+
+/*
+ * TODO: Put correct value for MEM_OBJ_ID; currently using a value that can be
+ * recognized
+ */
+#define MEM_OBJ_ID 8276
+
+struct dmaimporter_chan_ctx {
+    struct handle* chan;
+    uint32_t req_cmd;
+    uint64_t req_size;
+    uint64_t req_ipa;
+    struct handle* req_handle;
+    struct handle* res_handle[1];
+    int error;
+    bool send_blocked;
+};
+
+/* While we can calculate range_num_granules given the range_size, we store */
+/* the 3 to avoid constant recalculation*/
+struct mem_range {
+    uint64_t start_ipa;
+    uint64_t size;
+    uint64_t num_granules;
+};
+
+struct shared_memory_objects {
+    struct list_node node;
+    struct obj_ref obj_ref;
+    struct handle* handle;
+    bool in_use;
+    struct mem_range range;
+};
+
+static uint64_t m_granule_size;
+
+static uint64_t get_kvm_granule_size(void) {
+    if (m_granule_size == 0) {
+        struct smc_ret8 hvc_res =
+                hvc8(ARM_SMCCC_KVM_FUNC_HYP_MEMINFO, 0, 0, 0, 0, 0, 0, 0);
+        if (hvc_res.r0 == INVALID_PARAMETER) {
+            TRACEF("%s: ARM_SMCCC_KVM_FUNC_HYP_MEMINFO failed\n", __func__);
+        } else {
+            m_granule_size = hvc_res.r0;
+        }
+    }
+    return m_granule_size;
+}
+
+static int initialize_range(struct mem_range* range,
+                            uint64_t start_ipa,
+                            uint64_t size) {
+    uint64_t granule_size = get_kvm_granule_size();
+    if (granule_size == 0) {
+        TRACEF("%s: couldn't get granule size\n", __func__);
+        return ERR_BAD_STATE;
+    }
+    range->num_granules = (size / granule_size);
+    range->start_ipa = start_ipa;
+    range->size = size;
+    return NO_ERROR;
+}
+
+typedef int (*acquire_release_pkvm_fp)(struct mem_range*);
+
+struct shared_memory_object_grp {
+    struct list_node* list;
+    acquire_release_pkvm_fp acquire_pkvm;
+    acquire_release_pkvm_fp release_pkvm;
+};
+
+static int host_buffer_acquire_pkvm(struct mem_range* range) {
+    struct smc_ret8 hvc_res = hvc8(ARM_SMCCC_MEM_SHARE, range->start_ipa,
+                                   range->num_granules, 0, 0, 0, 0, 0);
+    if (hvc_res.r0 == INVALID_PARAMETER) {
+        TRACEF("%s: ARM_SMCCC_MEM_SHARE failed (%lu)\n", __func__, hvc_res.r0);
+        return ERR_BAD_STATE;
+    }
+    return NO_ERROR;
+}
+
+static int host_buffer_release_pkvm(struct mem_range* range) {
+    struct smc_ret8 hvc_res_unshare =
+            hvc8(ARM_SMCCC_MEM_UNSHARE, range->start_ipa, range->num_granules,
+                 0, 0, 0, 0, 0);
+    if (hvc_res_unshare.r0 == INVALID_PARAMETER) {
+        TRACEF("%s: ARM_SMCCC_MEM_UNSHARE failed\n", __func__);
+        return ERR_BAD_STATE;
+    } else {
+        TRACEF("%s: ARM_SMCCC_MEM_UNSHARE succeeded\n", __func__);
+    }
+    uint64_t rel_r0 = 0;
+    struct smc_ret8 hvc_res_rel;
+    uint64_t range_start_ipa = range->start_ipa;
+    uint64_t granule_size = get_kvm_granule_size();
+    if (granule_size == 0) {
+        TRACEF("%s: couldn't get granule size\n", __func__);
+        return ERR_BAD_STATE;
+    }
+    for (uint64_t granule = 0; granule < range->num_granules; granule++) {
+        hvc_res_rel = hvc8(ARM_SMCCC_MEM_RELIQUINSH_NO_POISON, range_start_ipa,
+                           0, 0, 0, 0, 0, 0);
+        if (hvc_res_rel.r0 != 0) {
+            rel_r0 = hvc_res_rel.r0;
+            TRACEF("%s: ARM_SMCCC_MEM_RELIQUINSH_NO_POISON failed (%lu) on address 0x%lx\n",
+                   __func__, hvc_res_rel.r0, range_start_ipa);
+        }
+        range_start_ipa += granule_size;
+    }
+    if (rel_r0 != 0) {
+        return ERR_BAD_STATE;
+    }
+    return NO_ERROR;
+}
+
+static int no_op_function_pkvm(struct mem_range* range) {
+    return NO_ERROR;
+}
+
+static int secure_buffer_initialize_pkvm(struct mem_range* range) {
+    struct smc_ret8 res = smc8(SMC_CUSTOM_VENDOR_MODULE, range->start_ipa,
+                               range->num_granules, 0, 0, 0, 0, 0);
+    if (res.r0 != 0) {
+        TRACEF("%s: ARM_SMCCC_MEM_SHARE failed (%lu)\n", __func__, res.r0);
+        return ERR_BAD_STATE;
+    }
+    return NO_ERROR;
+}
+
+static int secure_buffer_release_pkvm(struct mem_range* range) {
+    uint64_t rel_r0 = 0;
+    struct smc_ret8 hvc_res_rel;
+    uint64_t range_start_ipa = range->start_ipa;
+    uint64_t granule_size = get_kvm_granule_size();
+    if (granule_size == 0) {
+        TRACEF("%s: couldn't get granule size\n", __func__);
+        return ERR_BAD_STATE;
+    }
+    for (uint64_t granule = 0; granule < range->num_granules; granule++) {
+        hvc_res_rel = hvc8(ARM_SMCCC_MEM_RELIQUINSH, range_start_ipa, 0, 0, 0,
+                           0, 0, 0);
+        if (hvc_res_rel.r0 != 0) {
+            rel_r0 = hvc_res_rel.r0;
+            TRACEF("%s: ARM_SMCCC_MEM_RELIQUINSH failed (%lu) on address 0x%lx\n",
+                   __func__, rel_r0, range_start_ipa);
+        }
+        range_start_ipa += granule_size;
+    }
+    if (rel_r0 != 0) {
+        return ERR_BAD_STATE;
+    }
+    return NO_ERROR;
+}
+
+static struct list_node host_buff_sh_mem_list =
+        LIST_INITIAL_VALUE(host_buff_sh_mem_list);
+
+static struct list_node sec_buff_sh_mem_list =
+        LIST_INITIAL_VALUE(sec_buff_sh_mem_list);
+
+static struct shared_memory_object_grp host_buffers = {
+        .list = &host_buff_sh_mem_list,
+        .acquire_pkvm = host_buffer_acquire_pkvm,
+        .release_pkvm = host_buffer_release_pkvm};
+
+static struct shared_memory_object_grp secure_buffers = {
+        .list = &sec_buff_sh_mem_list,
+        .acquire_pkvm = no_op_function_pkvm,
+        .release_pkvm = secure_buffer_release_pkvm};
+
+static void mem_importer_obj_compat_destroy(struct vmm_obj* vmm_obj) {
+    struct ext_mem_obj* obj = containerof(vmm_obj, struct ext_mem_obj, vmm_obj);
+    free(obj);
+}
+
+static struct vmm_obj_ops mem_importer_obj_compat_ops = {
+        .check_flags = ext_mem_obj_check_flags,
+        .get_page = ext_mem_obj_get_page,
+        .destroy = mem_importer_obj_compat_destroy,
+};
+
+static inline bool address_in_range(uint64_t range_start,
+                                    uint64_t range_len,
+                                    uint64_t address) {
+    uint64_t range_end = range_start + range_len;
+    assert(range_end >= range_start);
+
+    return (address >= range_start && address < range_end);
+}
+
+static inline bool block_range_overlap(uint64_t range1_start,
+                                       uint64_t range1_len,
+                                       uint64_t range2_start,
+                                       uint64_t range2_len) {
+    return address_in_range(range1_start, range1_len, range2_start) ||
+           address_in_range(range2_start, range2_len, range1_start);
+}
+
+static struct shared_memory_object_grp* get_buffers(uint64_t ipa) {
+    if (address_in_range(HOST_SHARED_BUFFER_RANGE_START,
+                         HOST_SHARED_BUFFER_RANGE_SIZE, ipa)) {
+        TRACEF("%s: Received host buffer at address 0x%lx\n", __func__, ipa);
+        return &host_buffers;
+    } else if (address_in_range(SECURE_BUFFER_RANGE_START,
+                                SECURE_BUFFER_RANGE_SIZE, ipa)) {
+        TRACEF("%s: Received secure buffer at address 0x%lx\n", __func__, ipa);
+        return &secure_buffers;
+    } else {
+        TRACEF("%s: invalid ipa provided: 0x%lx\n", __func__, ipa);
+        return NULL;
+    }
+}
+
+static int get_shared_mem_obj(uint64_t ipa,
+                              uint64_t size,
+                              struct shared_memory_objects** shared_mem_obj) {
+    struct shared_memory_object_grp* buffers = get_buffers(ipa);
+    if (buffers == NULL) {
+        return ERR_INVALID_ARGS;
+    }
+    struct shared_memory_objects* sh_mem_obj;
+    struct shared_memory_objects* temp;
+    /* Check if range overlaps with existing range */
+    list_for_every_entry_safe(buffers->list, sh_mem_obj, temp,
+                              struct shared_memory_objects, node) {
+        if (sh_mem_obj == NULL) {
+            continue;
+        }
+        if (block_range_overlap(sh_mem_obj->range.start_ipa,
+                                sh_mem_obj->range.size, ipa, size)) {
+            /* Only valid if all values match */
+            if ((sh_mem_obj->range.start_ipa == ipa) &&
+                (sh_mem_obj->range.size == size)) {
+                /* Return the existing object */
+                *shared_mem_obj = sh_mem_obj;
+                return NO_ERROR;
+            } else {
+                TRACEF("%s: range ipa: %lx size: %lx  overlaps with requested ipa: %lx size: %lx\n",
+                       __func__, sh_mem_obj->range.start_ipa,
+                       sh_mem_obj->range.size, ipa, size);
+                return ERR_INVALID_ARGS;
+            }
+        }
+    }
+
+    // check requested size
+    uint64_t granule_size = get_kvm_granule_size();
+    if (granule_size == 0) {
+        TRACEF("%s: couldn't get granule size\n", __func__);
+        return ERR_BAD_STATE;
+    }
+
+    if (size % granule_size) {
+        TRACEF("%s: requested size %ldu is not a multiple of the granule %ldu\n",
+               __func__, size, granule_size);
+        return ERR_INVALID_ARGS;
+    }
+
+    /* Allocate a new shared mapped memory object reference */
+    struct shared_memory_objects* new_sh_mem_obj =
+            calloc(1, sizeof(*new_sh_mem_obj));
+    if (new_sh_mem_obj == NULL) {
+        /* We run out of memory to hold new mapped memory buffers */
+        TRACEF("%s: run out of memory buffer areas\n", __func__);
+        return ERR_NO_MEMORY;
+    }
+
+    struct ext_mem_obj* obj;
+    obj = malloc(sizeof(*obj) + ext_mem_obj_page_runs_size(1));
+    if (!obj) {
+        TRACEF("%s: failed to allocate ext_mem_obj\n", __func__);
+        free(new_sh_mem_obj);
+        return ERR_NO_MEMORY;
+    }
+
+    uint arch_mmu_flags = 0;
+    arch_mmu_flags |= ARCH_MMU_FLAG_NS | ARCH_MMU_FLAG_PERM_NO_EXECUTE;
+    ext_mem_obj_initialize(obj, &(new_sh_mem_obj->obj_ref), MEM_OBJ_ID, 0,
+                           &mem_importer_obj_compat_ops, arch_mmu_flags, 1);
+    obj->page_runs[0].paddr = ipa;
+    obj->page_runs[0].size = size;
+
+    int rc = memref_create_from_vmm_obj(
+            &obj->vmm_obj, 0, size, MMAP_FLAG_PROT_READ | MMAP_FLAG_PROT_WRITE,
+            &new_sh_mem_obj->handle);
+
+    if (rc != NO_ERROR) {
+        TRACEF("%s: failed (%d) to create meref \n", __func__, rc);
+        // TODO: Check if this is enough to clean all our resources
+        free(obj);
+        free(new_sh_mem_obj);
+        return rc;
+    }
+
+    /* Sharing back area so Android side can also access buffer */
+    /* We have alreasy checked that size is multiple of granule_size */
+    rc = initialize_range(&(new_sh_mem_obj->range), ipa, size);
+    if (rc != NO_ERROR) {
+        TRACEF("%s: failed (%d) to initialize range \n", __func__, rc);
+        // TODO: Check if this is enough to clean all our resources
+        free(obj);
+        free(new_sh_mem_obj);
+        return rc;
+    }
+
+    TRACEF("%s: sharing %ld granules at address %lx\n", __func__,
+           new_sh_mem_obj->range.num_granules, ipa);
+
+    int acquire_res = buffers->acquire_pkvm(&(new_sh_mem_obj->range));
+
+    if (acquire_res != NO_ERROR) {
+        TRACEF("%s: ARM_SMCCC_MEM_SHARE failed\n", __func__);
+        handle_close(new_sh_mem_obj->handle);
+        free(new_sh_mem_obj);
+        return ERR_BAD_STATE;
+    }
+    new_sh_mem_obj->range.size = size;
+    new_sh_mem_obj->in_use = true;
+    *shared_mem_obj = new_sh_mem_obj;
+
+    list_add_tail(buffers->list, &new_sh_mem_obj->node);
+
+    return NO_ERROR;
+}
+
+static int dmaimporter_reply_caller(struct dmaimporter_chan_ctx* ctx) {
+    int rc;
+    if (!ctx->error) {
+        switch (ctx->req_cmd) {
+        case MAP_IPA:
+            /* send reply */
+            rc = ktipc_send_handles(ctx->chan, ctx->res_handle, 1, NULL, 0);
+            if (rc < 0) {
+                if (rc == ERR_NOT_ENOUGH_BUFFER) {
+                    /* mark it as send_blocked */
+                    ctx->send_blocked = true;
+                } else {
+                    TRACEF("%s: failed (%d) to send_reply\n", __func__, rc);
+                    ctx->error = rc;
+                }
+            }
+            break;
+        case RELEASE_IPA: {
+        }
+            struct dmaimporter_res response = {0};
+            /*
+             * For now mirroring the rc received when trying to relinquish
+             * resources on the response code
+             */
+            response.status = ctx->error;
+            rc = ktipc_send(ctx->chan, &response, sizeof(response));
+            if (rc < 0) {
+                if (rc == ERR_NOT_ENOUGH_BUFFER) {
+                    /* mark it as send_blocked */
+                    ctx->send_blocked = true;
+                } else {
+                    TRACEF("%s: failed (%d) to send release ipareply\n",
+                           __func__, rc);
+                    ctx->error = rc;
+                }
+            }
+            break;
+        default:
+            TRACEF("%s: invalid command (%d) received\n", __func__,
+                   ctx->req_cmd);
+            ctx->error = ERR_NOT_VALID;
+            break;
+        }
+    }
+    return ctx->error;
+}
+
+static int dmaimporter_handle_msg(const struct ktipc_port* port,
+                                  struct handle* chan,
+                                  void* ctx_v) {
+    struct dmaimporter_chan_ctx* ctx = ctx_v;
+    struct dmaimporter_req req;
+
+    /* check for an error from a previous send attempt */
+    if (ctx->error || ctx->send_blocked) {
+        return ctx->error; /* can't service it right now */
+    }
+
+    /* read request */
+    struct handle* handles[1] = {0};
+    ctx->error = ktipc_recv_handles(chan, sizeof(req), handles, 1, &req,
+                                    sizeof(req));
+    if (ctx->error < 0) {
+        TRACEF("%s: failed (%d) to receive msg for chan\n", __func__,
+               ctx->error);
+        return ctx->error;
+    }
+
+    ctx->req_cmd = req.cmd;
+    ctx->req_size = req.len;
+    ctx->req_ipa = req.ipa;
+    ctx->req_handle = handles[0];
+
+    struct shared_memory_objects* sh_mem_obj = NULL;
+
+    switch (ctx->req_cmd) {
+    case MAP_IPA:
+        ctx->error =
+                get_shared_mem_obj(ctx->req_ipa, ctx->req_size, &sh_mem_obj);
+
+        if ((ctx->error == NO_ERROR) && (sh_mem_obj != NULL)) {
+            ctx->res_handle[0] = sh_mem_obj->handle;
+        }
+        break;
+    case RELEASE_IPA:
+        TRACEF("%s: RELEASE_IPA with handle %p and ipa 0x%lx called\n",
+               __func__, ctx->req_handle, ctx->req_ipa);
+        struct shared_memory_object_grp* buffers = get_buffers(ctx->req_ipa);
+        if (buffers == NULL) {
+            ctx->error = ERR_INVALID_ARGS;
+            return ctx->error;
+        }
+        ctx->error = ERR_NOT_FOUND;
+        struct shared_memory_objects* temp;
+        /* Check if range overlaps with existing range */
+        list_for_every_entry_safe(buffers->list, sh_mem_obj, temp,
+                                  struct shared_memory_objects, node) {
+            if (sh_mem_obj == NULL) {
+                continue;
+            }
+            if (sh_mem_obj->handle == ctx->req_handle) {
+                TRACEF("%s: handle %p found, call unshare and relinquish hypercall on address: 0x%lx, number granules %ldu\n",
+                       __func__, sh_mem_obj->handle,
+                       sh_mem_obj->range.start_ipa,
+                       sh_mem_obj->range.num_granules);
+                int rel_res = buffers->release_pkvm(&(sh_mem_obj->range));
+                if (rel_res == NO_ERROR) {
+                    /* relinquish call succeeded */
+                    handle_close(sh_mem_obj->handle);
+                    sh_mem_obj->handle = NULL;
+                    sh_mem_obj->in_use = false;
+                    list_delete(&sh_mem_obj->node);
+                    free(sh_mem_obj);
+                    ctx->error = NO_ERROR;
+                    /*
+                     * ext mem object will be destroyed once all opened
+                     * references (handles, mmaped areas) are freed
+                     */
+                    TRACEF("%s: release_pkvm succeeded\n", __func__);
+                } else {
+                    TRACEF("%s: relinquish handle %p failed\n", __func__,
+                           sh_mem_obj->handle);
+                    ctx->error = ERR_BAD_STATE;
+                }
+                break;
+            }
+        }
+        if (ctx->error == ERR_NOT_FOUND) {
+            TRACEF("%s: couldn't find requested handle %p to free\n", __func__,
+                   ctx->req_handle);
+        }
+        ctx->res_handle[0] = NULL;
+        break;
+    default:
+        TRACEF("%s: invalid command (%d) received\n", __func__, ctx->req_cmd);
+        ctx->error = ERR_NOT_VALID;
+        break;
+    }
+
+    return dmaimporter_reply_caller(ctx);
+}
+
+static int dmaimporter_handle_connect(const struct ktipc_port* port,
+                                      struct handle* chan,
+                                      const struct uuid* peer,
+                                      void** ctx_p) {
+    struct dmaimporter_chan_ctx* ctx = calloc(1, sizeof(*ctx));
+    if (!ctx) {
+        TRACEF("%s: failed to allocate context\n", __func__);
+        return ERR_NO_MEMORY;
+    }
+
+    ctx->chan = chan;
+    *ctx_p = ctx;
+
+    return NO_ERROR;
+}
+
+static void dmaimporter_handle_channel_cleanup(void* ctx_v) {
+    struct dmaimporter_chan_ctx* ctx = ctx_v;
+
+    free(ctx);
+}
+
+static int dmaimporter_handle_send_unblocked(const struct ktipc_port* port,
+                                             struct handle* chan,
+                                             void* ctx_v) {
+    struct dmaimporter_chan_ctx* ctx = ctx_v;
+
+    if (ctx->error) {
+        return ctx->error;
+    }
+
+    ctx->send_blocked = false;
+
+    return dmaimporter_reply_caller(ctx);
+}
+
+const static struct ktipc_srv_ops dmaimporter_srv_ops = {
+        .on_connect = dmaimporter_handle_connect,
+        .on_message = dmaimporter_handle_msg,
+        .on_channel_cleanup = dmaimporter_handle_channel_cleanup,
+        .on_send_unblocked = dmaimporter_handle_send_unblocked,
+};
+
+const static struct ktipc_port_acl dmaimporter_srv_port_acl = {
+        .flags = IPC_PORT_ALLOW_TA_CONNECT,
+        .uuids = NULL,
+        .uuid_num = 0,
+        .extra_data = NULL,
+};
+
+const static struct ktipc_port dmaimporter_srv_port = {
+        .name = DMAIMPORTER_SRV_NAME,
+        .uuid = &kernel_uuid,
+        .msg_max_size = MAX_DMAIMPORTER_MSG_SIZE,
+        .msg_queue_len = 1,
+        .acl = &dmaimporter_srv_port_acl,
+        .priv = NULL,
+};
+
+static struct ktipc_server dmaimporter_ktipc_server =
+        KTIPC_SERVER_INITIAL_VALUE(dmaimporter_ktipc_server,
+                                   "dmaimporter_ktipc_server");
+
+static void dmaimporter_ktipc_server_init(uint lvl) {
+    int rc;
+
+    /* Initializing secure buffer range in pkvm */
+    struct mem_range range;
+    rc = initialize_range(&range, SECURE_BUFFER_RANGE_START,
+                          SECURE_BUFFER_RANGE_SIZE);
+    if (rc < 0) {
+        panic("Failed (%d) to initialize range\n", rc);
+    }
+    rc = secure_buffer_initialize_pkvm(&range);
+    if (rc < 0) {
+        panic("Failed (%d) to initialize secure buffers\n", rc);
+    }
+
+    rc = ktipc_server_start(&dmaimporter_ktipc_server);
+    if (rc < 0) {
+        panic("Failed (%d) to start dma importer server\n", rc);
+    }
+
+    rc = ktipc_server_add_port(&dmaimporter_ktipc_server, &dmaimporter_srv_port,
+                               &dmaimporter_srv_ops);
+    if (rc < 0) {
+        panic("Failed (%d) to create dma importer service port\n", rc);
+    }
+}
+
+LK_INIT_HOOK(dmaimporter_ktipc_server_init,
+             dmaimporter_ktipc_server_init,
+             LK_INIT_LEVEL_APPS - 1)

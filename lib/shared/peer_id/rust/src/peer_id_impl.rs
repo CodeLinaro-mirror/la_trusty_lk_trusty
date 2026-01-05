@@ -14,8 +14,11 @@
  * limitations under the License.
  */
 
-use crate::sys::{
-    trusty_peer_id, trusty_peer_id_kind_t, trusty_peer_id_storage, TRUSTY_PEER_ID_KIND_INVALID,
+use crate::{
+    sys,
+    sys::{
+        trusty_peer_id, trusty_peer_id_kind_t, trusty_peer_id_storage, TRUSTY_PEER_ID_KIND_INVALID,
+    },
 };
 use zerocopy::{FromZeros, IntoBytes};
 
@@ -398,6 +401,43 @@ impl core::fmt::Display for AsConcreteError {
                 "Length mismatch for peer ID kind {kind} ({ty_name}). Found {actual}, expected \
                     {expected}. Are kernel and userspace using different versions?"
             ),
+        }
+    }
+}
+
+impl sys::trusty_peer_id_uuid {
+    pub fn new(id: sys::uuid) -> Self {
+        Self { kind: sys::TRUSTY_PEER_ID_KIND_UUID, id }
+    }
+}
+impl sys::trusty_peer_id_uuid_sized {
+    pub fn new(id: sys::uuid) -> Self {
+        Self {
+            size: core::mem::size_of::<sys::trusty_peer_id_uuid>()
+                .try_into()
+                .expect("Size of trusty_peer_id_uuid is smaller than u64::MAX"),
+            peer_id: sys::trusty_peer_id_uuid::new(id),
+        }
+    }
+}
+
+impl sys::trusty_peer_id_vmid_ffa {
+    pub fn new(id: u16) -> Self {
+        Self {
+            kind: sys::TRUSTY_PEER_ID_KIND_VMID_FFA,
+            reserved_1: 1, // Mandated by doccomment in trusty_peer_id.h
+            id,
+            padding: FromZeros::new_zeroed(),
+        }
+    }
+}
+impl sys::trusty_peer_id_vmid_ffa_sized {
+    pub fn new(id: u16) -> Self {
+        Self {
+            size: core::mem::size_of::<sys::trusty_peer_id_vmid_ffa>()
+                .try_into()
+                .expect("Size of trusty_peer_id_vmid_ffa is smaller than u64::MAX"),
+            peer_id: sys::trusty_peer_id_vmid_ffa::new(id),
         }
     }
 }

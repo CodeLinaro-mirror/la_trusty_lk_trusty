@@ -25,6 +25,8 @@
 #![feature(cfg_version)]
 // C string literals were stabilized in Rust 1.77
 #![cfg_attr(not(version("1.77")), feature(c_str_literals))]
+use acpi::aml::namespace::AmlName;
+use acpi::aml::pci_routing::{PciRoutingTable, Pin};
 use acpi::aml::AmlError;
 use acpi::rsdp::Rsdp;
 use acpi::sdt::mcfg;
@@ -39,6 +41,7 @@ use rust_support::{
 
 use core::ffi::{c_uint, c_void};
 use core::ptr::NonNull;
+use core::str::FromStr;
 
 const PAGE_MASK: usize = PAGE_SIZE as usize - 1;
 
@@ -163,8 +166,9 @@ impl Handler for LkAcpiHandler {
         todo!("sleep")
     }
     fn create_mutex(&self) -> Handle {
-        // todo!("create_mutex")
-        Handle(0) // TODO: fix this hack
+        // TODO: Replace this workaround to allow single threaded operation with
+        //       an implementation that supports acquire and release on mutexes.
+        Handle(0)
     }
     fn acquire(&self, _: Handle, _: u16) -> Result<(), AmlError> {
         todo!("acquire")
@@ -212,10 +216,48 @@ unsafe extern "C" fn platform_acpi_init_func(_level: c_uint) {
 
     let entry_size = (1 + entry.bus_number_end as usize - entry.bus_number_start as usize) << 20;
 
-    // SAFETY: the first argument must be a valid physical address pointing to the base of the MMIO region.
-    // The second argument must be the size of the MMIO region and be valid under the PCI express version
-    // implemented by the system. `pci_init_mmio` must not have been called previously.
-    unsafe { vsock::pci_init_mmio(entry.base_address as usize, entry_size, 1usize << 15) };
+    let callback = |_bus, device: u8, function: u8| {
+        // Don't capture `acpi_tables` from outer scope as it would make closure `FnOnce`.
+        let acpi_tables = AcpiTables::from_rsdp(LkAcpiHandler, rsdp.physical_start)
+            .expect("found ACPI tables from rsdp");
+        let platform = acpi::platform::AcpiPlatform::new(acpi_tables, LkAcpiHandler)
+            .expect("initialized high-level view of ACPI tables");
+        let interpreter = acpi::aml::Interpreter::new_from_platform(&platform)
+            .expect("initialized AML interpreter");
+        // crosvm hard-codes the PCI routing table at this path (see x86_64/src/lib.rs).
+        let prt_path =
+            AmlName::from_str("\\_SB_.PC00._PRT").unwrap().resolve(&AmlName::root()).unwrap();
+        let pci_routing = PciRoutingTable::from_prt_path(prt_path, &interpreter)
+            .expect("initialized PCI routing table");
+
+        log::debug!("PCI routing info: {:?}", pci_routing);
+
+        let descriptor = [Pin::IntA, Pin::IntB, Pin::IntC, Pin::IntD]
+            .iter()
+            .find_map(|&pin| {
+                pci_routing.route(device as u16, function as u16, pin, &interpreter).ok()
+            })
+            .expect("Could not find a route for any PCI pin");
+
+        Some(descriptor.irq + 0x30 /* TODO: bindgen x86_interrupts.h:PIC1_BASE_INTR */)
+    };
+
+    // SAFETY:
+    // - Information read out of the ACPI tables is trusted and pressumed valid.
+    // - `pci_paddr` obtained from the `mcfg` ACPI table.
+    // - `pci_size` derived from information in the `mcfg` ACPI table.
+    // - `cfg_size` is constant and a valid size for a PCI ECAM
+    // - `get_int_vector`, returns the IRQ vector to use for a PCI vsock device.
+    // - `pci_init_mmio_with_interrupt_callback` was not called previously.
+    unsafe {
+        vsock::pci_init_mmio_with_interrupt_callback(
+            entry.base_address as usize,
+            entry_size,
+            1usize << 15,
+            callback,
+        )
+        .expect("PCI initialization succeeded")
+    };
 }
 
 LK_INIT_HOOK!(platform_acpi_init, platform_acpi_init_func, lk_init_level::LK_INIT_LEVEL_THREADING);
