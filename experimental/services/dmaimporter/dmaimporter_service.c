@@ -56,10 +56,10 @@
 
 #define DMAIMPORTER_SRV_NAME DMAIMPORTER_PORT
 
-/* definitions here give 64MB, defining as start and end to make clear that */
+/* definitions here give 128MB, defining as start and end to make clear that */
 /* it doesn't overlap the secure buffer area*/
 #define HOST_SHARED_BUFFER_RANGE_START 0x84000000
-#define HOST_SHARED_BUFFER_RANGE_END 0x88000000
+#define HOST_SHARED_BUFFER_RANGE_END 0x8C000000
 #define HOST_SHARED_BUFFER_RANGE_SIZE \
     (HOST_SHARED_BUFFER_RANGE_END - HOST_SHARED_BUFFER_RANGE_START)
 
