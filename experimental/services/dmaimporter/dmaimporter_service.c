@@ -144,17 +144,46 @@ struct shared_memory_object_grp {
     acquire_release_pkvm_fp release_pkvm;
 };
 
+/* ARM_SMCCC_MEM_SHARE and ARM_SMCCC_MEM_UNSHARE can return no error without*/
+/* sharing the whole range. This function iterates over the range until all*/
+/* of it has been shared/unshared*/
+static int mem_share_unshare_worker(struct mem_range* range, bool share) {
+    const char* op = share ? "ARM_SMCCC_MEM_SHARE" : "ARM_SMCCC_MEM_UNSHARE";
+    uint64_t hvc_code = share ? ARM_SMCCC_MEM_SHARE : ARM_SMCCC_MEM_UNSHARE;
+    uint64_t current_start = range->start_ipa;
+    uint64_t remaining_granules = range->num_granules;
+    uint64_t granule_size = get_kvm_granule_size();
+    if (granule_size == 0) {
+        TRACEF("%s: Couldn't get granule size\n", __func__);
+        return ERR_BAD_STATE;
+    }
+    do {
+        TRACEF("%s: %s called with base 0x%lx and granule size %lu\n", __func__,
+               op, current_start, remaining_granules);
+        struct smc_ret8 hvc_res = hvc8(hvc_code, current_start,
+                                       remaining_granules, 0, 0, 0, 0, 0);
+        if (hvc_res.r0 == INVALID_PARAMETER) {
+            TRACEF("%s: %s failed invalid parameter (%lu)\n", __func__, op,
+                   hvc_res.r0);
+            return ERR_BAD_STATE;
+        }
+        if ((hvc_res.r0 != 0) || (hvc_res.r1 > remaining_granules)) {
+            TRACEF("%s: %s invalid return value (%lu), granules: %lu\n",
+                   __func__, op, hvc_res.r0, hvc_res.r1);
+            return ERR_BAD_STATE;
+        }
+        TRACEF("%s: Number of shared granules: %lu\n", __func__, hvc_res.r1);
+        remaining_granules -= hvc_res.r1;
+        current_start += (hvc_res.r1 * granule_size);
+    } while (remaining_granules);
+    return NO_ERROR;
+}
+
 /* For host shared buffers, this function will allow the host side (Android) */
 /* to also use this buffer. Without this call, once the buffer is shared with */
 /* the VM TA, Android would fault when trying to access it.*/
 static int host_buffer_acquire_pkvm(struct mem_range* range) {
-    struct smc_ret8 hvc_res = hvc8(ARM_SMCCC_MEM_SHARE, range->start_ipa,
-                                   range->num_granules, 0, 0, 0, 0, 0);
-    if (hvc_res.r0 == INVALID_PARAMETER) {
-        TRACEF("%s: ARM_SMCCC_MEM_SHARE failed (%lu)\n", __func__, hvc_res.r0);
-        return ERR_BAD_STATE;
-    }
-    return NO_ERROR;
+    return mem_share_unshare_worker(range, true);
 }
 
 /* For host shared buffers, this function will undo the sharing of the memory */
@@ -162,11 +191,10 @@ static int host_buffer_acquire_pkvm(struct mem_range* range) {
 /* ARM_SMCCC_MEM_RELIQUINSH_NO_POISON can be replaced by */
 /* ARM_SMCCC_MEM_RELIQUINSH. */
 static int host_buffer_release_pkvm(struct mem_range* range) {
-    struct smc_ret8 hvc_res_unshare =
-            hvc8(ARM_SMCCC_MEM_UNSHARE, range->start_ipa, range->num_granules,
-                 0, 0, 0, 0, 0);
-    if (hvc_res_unshare.r0 == INVALID_PARAMETER) {
-        TRACEF("%s: ARM_SMCCC_MEM_UNSHARE failed\n", __func__);
+    int unshare_result = mem_share_unshare_worker(range, false);
+    if (unshare_result != NO_ERROR) {
+        TRACEF("%s: ARM_SMCCC_MEM_UNSHARE failed (%d)\n", __func__,
+               unshare_result);
         return ERR_BAD_STATE;
     } else {
         TRACEF("%s: ARM_SMCCC_MEM_UNSHARE succeeded\n", __func__);
