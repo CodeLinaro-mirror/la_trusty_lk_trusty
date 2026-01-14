@@ -76,6 +76,11 @@ HOST_LDFLAGS += \
 	-mllvm -enable-value-profiling=false
 endif
 
+# TODO(b/418738869): Disable lint to work around around issue with
+# PrintTo(char8_t), PrintTo(char16_t) in gtest-printers.h. Tracked
+# upstream as https://github.com/google/googletest/issues/4762
+HOST_FLAGS += -Wno-character-conversion
+
 # Compile test library dependencies
 HOST_LIB_ARCHIVES :=
 $(foreach t,$(HOST_DEPS),\
