@@ -119,6 +119,8 @@ extern "C" fn arm64_curr_cpu_num() {
     );
 }
 
+// TODO: implement arm_curr_cpu_num for arm32.
+
 #[no_mangle]
 extern "C" fn arch_cpu_num_to_gic_affinities(cpu_num: usize) -> crate::sys::arm_gic_affinities {
     assert!(cpu_num < SMP_MAX_CPUS as usize);
