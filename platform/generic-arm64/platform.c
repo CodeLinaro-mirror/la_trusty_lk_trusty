@@ -167,6 +167,7 @@ static void platform_after_vm_init(uint level) {
     paddr_t gicc = generic_arm64_get_reg_base(SMC_GET_GIC_BASE_GICC);
     paddr_t gicd = generic_arm64_get_reg_base(SMC_GET_GIC_BASE_GICD);
     paddr_t gicr = generic_arm64_get_reg_base(SMC_GET_GIC_BASE_GICR);
+    size_t gicr_size = GICR_SIZE;
 #elif ARM64_BOOT_PROTOCOL_X0_DTB
     int ret;
     void* fdt_temp;
@@ -230,11 +231,11 @@ static void platform_after_vm_init(uint level) {
                 GICD_SIZE);
         return;
     }
-    if (gicr_size < GICR_SIZE) {
-        dprintf(CRITICAL, "unexpected gicr_size %zd < %d\n", gicr_size,
-                GICR_SIZE);
-        return;
-    }
+    /*
+     * VMs can have any number of CPUs so the GICR can be any size
+     * (proportional to the number of processors). The generic GIC
+     * driver code now asserts that we are not reading past gicr_size.
+     */
 
 #if MMIO_GUARD_ENABLED
     /*
@@ -249,7 +250,7 @@ static void platform_after_vm_init(uint level) {
     if (ret != NO_ERROR && ret != ERR_NOT_SUPPORTED) {
         dprintf(CRITICAL, "failed to mmio guard map gicd. error=%d\n", ret);
     }
-    ret = hypervisor_mmio_map_region(gicr, GICR_SIZE);
+    ret = hypervisor_mmio_map_region(gicr, gicr_size);
     if (ret != NO_ERROR && ret != ERR_NOT_SUPPORTED) {
         dprintf(CRITICAL, "failed to mmio guard map gicr. error=%d\n", ret);
     }
@@ -259,8 +260,8 @@ static void platform_after_vm_init(uint level) {
 #endif
     dprintf(SPEW,
             "gicc 0x%" PRIxPADDR ", gicd 0x%" PRIxPADDR ", gicr 0x%" PRIxPADDR
-            "\n",
-            gicc, gicd, gicr);
+            "[0x%zx]\n",
+            gicc, gicd, gicr, gicr_size);
 
     /* initialize the interrupt controller */
     struct arm_gic_init_info init_info = {
@@ -269,7 +270,7 @@ static void platform_after_vm_init(uint level) {
             .gicd_paddr = gicd,
             .gicd_size = GICD_SIZE,
             .gicr_paddr = gicr,
-            .gicr_size = GICR_SIZE,
+            .gicr_size = gicr_size,
     };
     arm_gic_init_map(&init_info);
 #endif /* GIC_VERSION */
