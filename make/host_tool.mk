@@ -68,7 +68,11 @@ ifneq ($(filter stdc++ c++,$(HOST_LIBS)),)
 # Add the prebuilt libraries directory to the tool's rpath,
 # so it can use those libraries, e.g., libc++.so
 HOST_LIBCXX_CPPFLAGS := -stdlib=libc++ -isystem$(CLANG_BINDIR)/../include/c++/v1
-HOST_LIBCXX_LDFLAGS := -L$(CLANG_HOST_LIBDIR) -stdlib=libc++ -Wl,-rpath,$(CLANG_HOST_LIBDIR)
+# clang-r584948b moved libc++.so into an arch-specific dir
+HOST_LIBCXX_DIR := $(patsubst %/,%,$(dir $(firstword $(wildcard \
+  $(CLANG_HOST_LIBDIR)/libc++.so \
+  $(CLANG_HOST_LIBDIR)/x86_64-unknown-linux-gnu/libc++.so))))
+HOST_LIBCXX_LDFLAGS := -L$(CLANG_HOST_LIBDIR) -stdlib=libc++ -Wl,-rpath,$(HOST_LIBCXX_DIR)
 # Add relative path inside the SDK package to RPATH
 HOST_SDK_LIBCXX_DIR := $(subst $(CLANG_BINDIR)/..,clang,$(CLANG_HOST_LIBDIR))
 HOST_LIBCXX_LDFLAGS += -Wl,-rpath,'$$ORIGIN/../../../toolchain/$(HOST_SDK_LIBCXX_DIR)'
