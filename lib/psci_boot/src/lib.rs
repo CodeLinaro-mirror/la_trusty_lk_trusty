@@ -58,6 +58,7 @@ static mut CPU_LOGICAL_MAP: [u64; SMP_MAX_CPUS as usize] = [u64::MAX; SMP_MAX_CP
 /// * Clobbers `x9-x10`
 /// * Preserves all other registers
 /// * Returns `SMP_MAX_CPUS` if the CPU could not be found
+#[cfg(target_arch = "aarch64")]
 #[no_mangle]
 #[unsafe(naked)]
 extern "C" fn arm64_curr_cpu_num() {
