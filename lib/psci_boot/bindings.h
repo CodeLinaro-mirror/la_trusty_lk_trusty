@@ -24,6 +24,7 @@
 #pragma once
 
 #include <dev/interrupt/arm_gic.h>
+#include <kernel/thread.h>
 
 /* Import the entry point explicitly */
 extern char _start;
