@@ -85,8 +85,8 @@ pub fn share_reserved_memory_if_available(fdt: &Fdt) {
     ];
 
     for (name, acl) in boot_params {
-        if map_reserved_memory(&reserved_mem, name, acl).is_err() {
-            log::error!("Failed to map {:?}.", name);
+        if let Err(e) = map_reserved_memory(&reserved_mem, name, acl) {
+            log::error!("Failed to map {name:?} {e:?}.");
         }
     }
 
