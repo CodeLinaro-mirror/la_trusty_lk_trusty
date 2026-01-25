@@ -38,4 +38,9 @@ MODULE_LIBRARY_DEPS += \
 	trusty/kernel/platform/desktop/common/rust \
 	trusty/user/base/lib/trusty-std \
 
+
+ifneq ($(BUILTIN_DEFAULT_SEED_FALLBACK),)
+MODULE_RUSTFLAGS += --cfg 'feature="missing-fdt-default-seed"'
+endif
+
 include make/library.mk
