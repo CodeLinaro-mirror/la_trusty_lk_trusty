@@ -22,9 +22,12 @@
  */
 #pragma once
 
+#include <lk/compiler.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <uapi/trusty_peer_id.h>
+
+__BEGIN_CDECLS
 
 /**
  * trusty_peer_id_copy() - Copies a &struct trusty_peer_id into a
@@ -43,3 +46,5 @@ bool trusty_peer_id_copy(struct trusty_peer_id_storage* dst,
                          size_t* dst_len_out,
                          const struct trusty_peer_id* src,
                          size_t peer_id_len);
+
+__END_CDECLS
