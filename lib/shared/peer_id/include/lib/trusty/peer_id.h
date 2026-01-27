@@ -23,6 +23,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <uapi/trusty_peer_id.h>
 
 /**
@@ -33,8 +34,10 @@
  * @dst_len_out: The length of the peer ID copied.
  * @src: The `struct trusty_peer_id` to copy from.
  * @src_len: The length of the src peer ID.
+ *
+ * Return: true if successful, false if @src was too large to fit in @dst.
  */
-int trusty_peer_id_copy(struct trusty_peer_id_storage* dst,
-                        size_t* dst_len_out,
-                        const struct trusty_peer_id* src,
-                        size_t peer_id_len);
+bool trusty_peer_id_copy(struct trusty_peer_id_storage* dst,
+                         size_t* dst_len_out,
+                         const struct trusty_peer_id* src,
+                         size_t peer_id_len);
