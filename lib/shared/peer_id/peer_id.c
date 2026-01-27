@@ -32,10 +32,6 @@ bool trusty_peer_id_copy(struct trusty_peer_id_storage* dst,
                          size_t* dst_len_out,
                          const struct trusty_peer_id* src,
                          size_t src_len) {
-    static const struct trusty_peer_id_storage zero;
-    memset((void*)&zero, 0, sizeof(zero));
-    assert(memcmp(dst, &zero, sizeof(zero)) == 0);
-
     if (src_len > sizeof(struct trusty_peer_id_storage))
         return false;
 
