@@ -26,6 +26,7 @@
 use libfdt::{FdtError, FdtNode};
 use rust_support::arch::clean_cache_range;
 use rust_support::vmm::vaddr_to_paddr;
+use rust_support::Error as LkError;
 use rust_support::{init::lk_init_level, LK_INIT_HOOK, SMP_MAX_CPUS};
 use smccc::{psci, Hvc, Smc};
 
@@ -155,6 +156,58 @@ fn get_fdt_cpu_mpidr(cpu: &FdtNode) -> libfdt::Result<Option<u64>> {
     Ok(Some(cpu_reg.addr))
 }
 
+#[cfg(target_arch = "aarch64")]
+fn setup_dynamic_idle_thread_stacks(cpu: usize) -> Result<(), LkError> {
+    use core::mem::ManuallyDrop;
+    use rust_support::vmm::VmmPageArray;
+
+    // Log2 alignment of stack pages. Use the same 2^4=16 alignment
+    // from `start.S`. This has no effect since the alignment is smaller
+    // than the page size.
+    const STACK_ALIGN_LOG2: u8 = 4;
+    let stack = VmmPageArray::new(
+        c"idle thread stack",
+        sys::DEFAULT_STACK_SIZE as usize,
+        STACK_ALIGN_LOG2,
+        0,
+    )
+    .map(ManuallyDrop::new)
+    .inspect_err(|e| log::error!("Failed to allocate thread stack: {e}"))?;
+    let stack_end = stack.ptr() as u64 + sys::DEFAULT_STACK_SIZE as u64;
+
+    // Shadow stack log2 alignment from `start.S`.
+    const SHADOW_STACK_ALIGN_LOG2: u8 = 3;
+    let shadow_stack = VmmPageArray::new(
+        c"idle thread shadow stack",
+        sys::DEFAULT_SHADOW_STACK_SIZE as usize,
+        SHADOW_STACK_ALIGN_LOG2,
+        0,
+    )
+    .map(ManuallyDrop::new)
+    .inspect_err(|e| log::error!("Failed to allocate thread shadow stack: {e}"))?;
+
+    extern "C" {
+        static mut arm64_idle_thread_stack_ptrs: [u64; SMP_MAX_CPUS as usize];
+        static mut arm64_idle_thread_shadow_stack_ptrs: [u64; SMP_MAX_CPUS as usize];
+    }
+    // SAFETY: The array is defined in start.S and has `8 * SMP_MAX_CPUS` bytes.
+    unsafe {
+        arm64_idle_thread_stack_ptrs[cpu] = stack_end;
+    }
+    // SAFETY: The array is defined in start.S and has `8 * SMP_MAX_CPUS` bytes.
+    unsafe {
+        arm64_idle_thread_shadow_stack_ptrs[cpu] = shadow_stack.ptr() as u64;
+    }
+
+    Ok(())
+}
+
+#[cfg(target_arch = "arm")]
+fn setup_dynamic_idle_thread_stacks(_cpu: usize) -> Result<(), LkError> {
+    // TODO: implement this in `start.S` for arm
+    Ok(())
+}
+
 /// An init hook that boots the secondary CPUs using PSCI.
 extern "C" fn psci_boot_secondary_cpus_hook(_level: core::ffi::c_uint) {
     let fdt = match dtb_service::get_dtb() {
@@ -256,6 +309,11 @@ extern "C" fn psci_boot_secondary_cpus_hook(_level: core::ffi::c_uint) {
                 // We still need to keep looking for CPU 0
                 continue;
             }
+        }
+
+        if let Err(e) = setup_dynamic_idle_thread_stacks(next_cpu) {
+            log::error!("Failed to set up dynamic idle thread stacks: {e}");
+            continue;
         }
 
         // SAFETY: Elements `CPU_LOGICAL_MAP[1..]` are only written
