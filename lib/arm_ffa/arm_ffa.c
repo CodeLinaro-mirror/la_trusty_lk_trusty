@@ -49,6 +49,10 @@ static void* ffa_tx;
 static void* ffa_rx;
 static bool supports_ns_bit = false;
 static bool supports_rx_release = false;
+static bool supports_notification_bind = false;
+static bool supports_notification_unbind = false;
+static bool supports_notification_set = false;
+static bool supports_notification_get = false;
 static bool console_log_is_unsupported;
 static mutex_t ffa_rxtx_buffer_lock = MUTEX_INITIAL_VALUE(ffa_rxtx_buffer_lock);
 #if ARCH_ARM64
@@ -75,6 +79,25 @@ struct arm_ffa_direct_req2_bst_obj {
 static int arm_ffa_direct_req2_handler_compare(struct bst_node* a,
                                                struct bst_node* b);
 #endif
+
+struct ffa_feature_check {
+    uint32_t fid;
+    bool* target_bool;
+    const char* name;
+    bool trace_if_missing;
+};
+
+static const struct ffa_feature_check ffa_features_to_check[] = {
+        {SMC_FC_FFA_RX_RELEASE, &supports_rx_release, "FFA_RX_RELEASE", false},
+        {SMC_FC_FFA_NOTIFICATION_BIND, &supports_notification_bind,
+         "FFA_NOTIFICATION_BIND", true},
+        {SMC_FC_FFA_NOTIFICATION_UNBIND, &supports_notification_unbind,
+         "FFA_NOTIFICATION_UNBIND", true},
+        {SMC_FC_FFA_NOTIFICATION_SET, &supports_notification_set,
+         "FFA_NOTIFICATION_SET", true},
+        {SMC_FC_FFA_NOTIFICATION_GET, &supports_notification_get,
+         "FFA_NOTIFICATION_GET", true},
+};
 
 /**
  * uuid_to_le64_pair() - convert uuid_t to (lo, hi)-pair per FFA spec.
@@ -806,17 +829,20 @@ ssize_t arm_ffa_console_log(const char* buf, size_t len) {
     }
 }
 
-static status_t arm_ffa_rx_release_is_implemented(bool* is_implemented) {
-    bool is_implemented_val;
-    status_t res = arm_ffa_call_features(SMC_FC_FFA_RX_RELEASE,
-                                         &is_implemented_val, NULL, NULL);
+static status_t arm_ffa_call_is_implemented(uint32_t fid,
+                                            const char* name,
+                                            bool* is_implemented) {
+    bool is_implemented_val = false;
+    status_t res;
+
+    ASSERT(is_implemented);
+
+    res = arm_ffa_call_features(fid, &is_implemented_val, NULL, NULL);
     if (res != NO_ERROR) {
-        TRACEF("Failed to query for feature FFA_RX_RELEASE, err = %d\n", res);
+        TRACEF("Failed to query for feature %s, err = %d\n", name, res);
         return res;
     }
-    if (is_implemented) {
-        *is_implemented = is_implemented_val;
-    }
+    *is_implemented = is_implemented_val;
     return NO_ERROR;
 }
 
@@ -900,6 +926,36 @@ static status_t arm_ffa_mem_retrieve_req_is_implemented(
     }
     *is_implemented = true;
     return NO_ERROR;
+}
+
+static status_t arm_ffa_notification_pending_interrupt_is_implemented(
+        bool* is_implemented,
+        size_t* npi) {
+    ffa_features2_t features2;
+    bool is_implemented_val = false;
+    status_t res;
+
+    ASSERT(is_implemented);
+
+    res = arm_ffa_call_features(FFA_FEAT_NOTIFICATION_PENDING_INT,
+                                &is_implemented_val, &features2, NULL);
+    if (res != NO_ERROR) {
+        TRACEF("Failed to query for the notification pending interrupt, err = %d\n",
+               res);
+        return res;
+    }
+    *is_implemented = is_implemented_val;
+    *npi = features2;
+    return NO_ERROR;
+}
+
+bool arm_ffa_is_sending_notifications_supported(void) {
+    return supports_notification_set;
+}
+
+bool arm_ffa_is_receiving_notifications_supported(void) {
+    return supports_notification_bind && supports_notification_unbind &&
+           supports_notification_get;
 }
 
 /* Helper function to set up the tx buffer with standard values
@@ -1487,16 +1543,25 @@ static status_t arm_ffa_setup(void) {
         return res;
     }
 
-    res = arm_ffa_rx_release_is_implemented(&is_implemented);
-    if (res != NO_ERROR) {
-        TRACEF("Error checking if FFA_RX_RELEASE is implemented (err=%d)\n",
-               res);
-        return res;
-    }
-    if (is_implemented) {
-        supports_rx_release = true;
-    } else {
-        LTRACEF("FFA_RX_RELEASE is not implemented\n");
+    for (size_t i = 0; i < countof(ffa_features_to_check); i++) {
+        bool is_implemented = false;
+        const struct ffa_feature_check* feat = &ffa_features_to_check[i];
+        res = arm_ffa_call_is_implemented(feat->fid, feat->name,
+                                          &is_implemented);
+        if (res != NO_ERROR) {
+            TRACEF("Error checking if %s is implemented (err=%d)\n", feat->name,
+                   res);
+            return res;
+        }
+        if (is_implemented) {
+            *feat->target_bool = true;
+        } else {
+            if (feat->trace_if_missing) {
+                TRACEF("%s is not implemented\n", feat->name);
+            } else {
+                LTRACEF("%s is not implemented\n", feat->name);
+            }
+        }
     }
 
     res = arm_ffa_rxtx_map_is_implemented(&is_implemented, &buf_size_log2);
