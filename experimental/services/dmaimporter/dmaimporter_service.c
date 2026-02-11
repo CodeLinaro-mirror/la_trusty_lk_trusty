@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022, Google Inc. All rights reserved
+ * Copyright (c) 2026, Google Inc. All rights reserved
  *
  * Permission is hereby granted, free of charge, to any person obtaining
  * a copy of this software and associated documentation files
@@ -56,8 +56,10 @@
 
 #define DMAIMPORTER_SRV_NAME DMAIMPORTER_PORT
 
-/* definitions here give 128MB, defining as start and end to make clear that */
-/* it doesn't overlap the secure buffer area*/
+/*
+ * Definitions here give 128MB, defining as start and end to make clear that
+ * it doesn't overlap the secure buffer area
+ */
 #define HOST_SHARED_BUFFER_RANGE_START 0x84000000
 #define HOST_SHARED_BUFFER_RANGE_END 0x8C000000
 #define HOST_SHARED_BUFFER_RANGE_SIZE \
@@ -79,30 +81,46 @@ struct dmaimporter_chan_ctx {
     uint32_t req_cmd;
     uint64_t req_size;
     uint64_t req_ipa;
-    struct handle* req_handle;
     struct handle* res_handle[1];
     int error;
     bool send_blocked;
 };
 
-/* While we can calculate range_num_granules given the range_size, we store */
-/* the 3 to avoid constant recalculation*/
+/*
+ * While we can calculate range_num_granules given the range_size, we store
+ * the 3 to avoid constant recalculation
+ */
 struct mem_range {
     uint64_t start_ipa;
     uint64_t size;
     uint64_t num_granules;
 };
 
-/* object representing a single mappable memory object*/
+static mutex_t module_globals_lock = MUTEX_INITIAL_VALUE(module_globals_lock);
+
+/*
+ * Helper function that given an IPA will get back the global object
+ * used to manage the type of buffer (host shared or secure).
+ * Calls to this function shall be done while holding lock
+ * `module_globals_lock`. Lock shall be release only once we are done
+ * working with the returned list and its elements.
+ */
+static struct shared_memory_object_grp* get_buffers(uint64_t ipa);
+
+/* object representing a single mappable memory object */
 struct shared_memory_objects {
     struct list_node node;
-    struct obj_ref obj_ref;
-    struct handle* handle;
     bool in_use;
+    bool mem_obj_destroyed;
     struct mem_range range;
 };
 
-/* granule is the protection size used by the hypervisor (like a page).*/
+/*
+ * Granule is the protection size used by the hypervisor (like a page).
+ * Value is retrieved through `get_kvm_granule_size`, we are not protecting
+ * this global with a lock because it is initialized on
+ * `dmaimporter_ktipc_server_init`, before there would be any concurrent calls
+ */
 static uint64_t m_granule_size;
 
 static uint64_t get_kvm_granule_size(void) {
@@ -135,18 +153,22 @@ static int initialize_range(struct mem_range* range,
 /* Type to be used on functions to communicate with the hypervisor */
 typedef int (*acquire_release_pkvm_fp)(struct mem_range*);
 
-/* Structure representing all the different memory areas of single type (host */
-/* shared or secure) that has been mapped, along with the hypervisor calls */
-/* needed to be used at allocation and release time*/
+/*
+ * Structure representing all the different memory areas of single type (host
+ * shared or secure) that has been mapped, along with the hypervisor calls
+ * needed to be used at allocation and release time
+ */
 struct shared_memory_object_grp {
     struct list_node* list;
     acquire_release_pkvm_fp acquire_pkvm;
     acquire_release_pkvm_fp release_pkvm;
 };
 
-/* ARM_SMCCC_MEM_SHARE and ARM_SMCCC_MEM_UNSHARE can return no error without*/
-/* sharing the whole range. This function iterates over the range until all*/
-/* of it has been shared/unshared*/
+/*
+ * ARM_SMCCC_MEM_SHARE and ARM_SMCCC_MEM_UNSHARE can return no error without
+ * sharing the whole range. This function iterates over the range until all
+ * of it has been shared/unshared
+ */
 static int mem_share_unshare_worker(struct mem_range* range, bool share) {
     const char* op = share ? "ARM_SMCCC_MEM_SHARE" : "ARM_SMCCC_MEM_UNSHARE";
     uint64_t hvc_code = share ? ARM_SMCCC_MEM_SHARE : ARM_SMCCC_MEM_UNSHARE;
@@ -179,17 +201,21 @@ static int mem_share_unshare_worker(struct mem_range* range, bool share) {
     return NO_ERROR;
 }
 
-/* For host shared buffers, this function will allow the host side (Android) */
-/* to also use this buffer. Without this call, once the buffer is shared with */
-/* the VM TA, Android would fault when trying to access it.*/
+/*
+ * For host shared buffers, this function will allow the host side (Android)
+ * to also use this buffer. Without this call, once the buffer is shared with
+ * the VM TA, Android would fault when trying to access it.
+ */
 static int host_buffer_acquire_pkvm(struct mem_range* range) {
     return mem_share_unshare_worker(range, true);
 }
 
-/* For host shared buffers, this function will undo the sharing of the memory */
-/* range with Android and will release the buffer ownership. */
-/* ARM_SMCCC_MEM_RELIQUINSH_NO_POISON can be replaced by */
-/* ARM_SMCCC_MEM_RELIQUINSH. */
+/*
+ *For host shared buffers, this function will undo the sharing of the memory
+ * range with Android and will release the buffer ownership.
+ * ARM_SMCCC_MEM_RELIQUINSH_NO_POISON can be replaced by
+ * ARM_SMCCC_MEM_RELIQUINSH.
+ */
 static int host_buffer_release_pkvm(struct mem_range* range) {
     int unshare_result = mem_share_unshare_worker(range, false);
     if (unshare_result != NO_ERROR) {
@@ -227,8 +253,10 @@ static int no_op_function_pkvm(struct mem_range* range) {
     return NO_ERROR;
 }
 
-/* Function that needs to be called once when the driver is initialized. */
-/* It initialize the area to be used for secure buffers. */
+/*
+ * Function that needs to be called once when the driver is initialized.
+ * It initialize the area to be used for secure buffers.
+ */
 static int secure_buffer_initialize_pkvm(struct mem_range* range) {
     TRACEF("%s: Initializing %lu granules of secure buffer at address 0x%lx\n",
            __func__, range->num_granules, range->start_ipa);
@@ -267,6 +295,11 @@ static int secure_buffer_release_pkvm(struct mem_range* range) {
     return NO_ERROR;
 }
 
+/*
+ * Access to following global variables are protected by lock
+ * `module_globals_lock`. None of these variables are accessed directly but
+ * through the function `get_buffers`.
+ */
 static struct list_node host_buff_sh_mem_list =
         LIST_INITIAL_VALUE(host_buff_sh_mem_list);
 
@@ -286,8 +319,28 @@ static struct shared_memory_object_grp secure_buffers = {
         .release_pkvm = secure_buffer_release_pkvm};
 
 static void mem_importer_obj_compat_destroy(struct vmm_obj* vmm_obj) {
+    mutex_acquire(&module_globals_lock);
     struct ext_mem_obj* obj = containerof(vmm_obj, struct ext_mem_obj, vmm_obj);
+    uint64_t ipa = obj->page_runs[0].paddr;
+    struct shared_memory_object_grp* buffers = get_buffers(ipa);
+    if (buffers != NULL) {
+        struct shared_memory_objects *sh_mem_obj, *temp;
+        list_for_every_entry_safe(buffers->list, sh_mem_obj, temp,
+                                  struct shared_memory_objects, node) {
+            if (sh_mem_obj == NULL) {
+                continue;
+            }
+            if (sh_mem_obj->range.start_ipa == ipa) {
+                sh_mem_obj->mem_obj_destroyed = true;
+                break;
+            }
+        }
+    } else {
+        TRACEF("%s: when destroying vmm_obj couldn't find shared mem object\n",
+               __func__);
+    }
     free(obj);
+    mutex_release(&module_globals_lock);
 }
 
 static struct vmm_obj_ops mem_importer_obj_compat_ops = {
@@ -313,8 +366,13 @@ static inline bool block_range_overlap(uint64_t range1_start,
            address_in_range(range2_start, range2_len, range1_start);
 }
 
-/* Helper function that given an IPA will get back the global object */
-/* used to manage the type of buffer (host shared or secure). */
+/*
+ * Helper function that given an IPA will get back the global object
+ * used to manage the type of buffer (host shared or secure).
+ * Calls to this function shall be done while holding lock
+ * `module_globals_lock`. Lock shall be release only once we are done
+ * working with the returned list and its elements.
+ */
 static struct shared_memory_object_grp* get_buffers(uint64_t ipa) {
     if (address_in_range(HOST_SHARED_BUFFER_RANGE_START,
                          HOST_SHARED_BUFFER_RANGE_SIZE, ipa)) {
@@ -332,9 +390,30 @@ static struct shared_memory_object_grp* get_buffers(uint64_t ipa) {
 
 static int get_shared_mem_obj(uint64_t ipa,
                               uint64_t size,
-                              struct shared_memory_objects** shared_mem_obj) {
+                              struct shared_memory_objects** shared_mem_obj,
+                              struct handle** handle) {
+    if (handle == NULL) {
+        return ERR_INVALID_ARGS;
+    }
+
+    /* check requested size */
+    uint64_t granule_size = get_kvm_granule_size();
+    if (granule_size == 0) {
+        TRACEF("%s: couldn't get granule size\n", __func__);
+        return ERR_BAD_STATE;
+    }
+    if (size % granule_size) {
+        TRACEF("%s: requested size %ldu is not a multiple of the granule %ldu\n",
+               __func__, size, granule_size);
+        return ERR_INVALID_ARGS;
+    }
+
+    int rc = NO_ERROR;
+
+    mutex_acquire(&module_globals_lock);
     struct shared_memory_object_grp* buffers = get_buffers(ipa);
     if (buffers == NULL) {
+        mutex_release(&module_globals_lock);
         return ERR_INVALID_ARGS;
     }
     struct shared_memory_objects* sh_mem_obj;
@@ -347,32 +426,18 @@ static int get_shared_mem_obj(uint64_t ipa,
         }
         if (block_range_overlap(sh_mem_obj->range.start_ipa,
                                 sh_mem_obj->range.size, ipa, size)) {
-            /* Only valid if all values match */
-            if ((sh_mem_obj->range.start_ipa == ipa) &&
-                (sh_mem_obj->range.size == size)) {
-                /* Return the existing object */
-                *shared_mem_obj = sh_mem_obj;
-                return NO_ERROR;
-            } else {
-                TRACEF("%s: range ipa: %lx size: %lx  overlaps with requested ipa: %lx size: %lx\n",
-                       __func__, sh_mem_obj->range.start_ipa,
-                       sh_mem_obj->range.size, ipa, size);
-                return ERR_INVALID_ARGS;
-            }
+            /*
+             * Even if if all values match we will not try to return the
+             * existing range. We will need to release all handles to release
+             * the range, so to keep everything simple we are only creating
+             * one reference.
+             */
+            TRACEF("%s: range ipa: %lx size: %lx  overlaps with requested ipa: %lx size: %lx\n",
+                   __func__, sh_mem_obj->range.start_ipa,
+                   sh_mem_obj->range.size, ipa, size);
+            mutex_release(&module_globals_lock);
+            return ERR_INVALID_ARGS;
         }
-    }
-
-    /* check requested size */
-    uint64_t granule_size = get_kvm_granule_size();
-    if (granule_size == 0) {
-        TRACEF("%s: couldn't get granule size\n", __func__);
-        return ERR_BAD_STATE;
-    }
-
-    if (size % granule_size) {
-        TRACEF("%s: requested size %ldu is not a multiple of the granule %ldu\n",
-               __func__, size, granule_size);
-        return ERR_INVALID_ARGS;
     }
 
     /* Allocate a new shared mapped memory object reference */
@@ -381,45 +446,44 @@ static int get_shared_mem_obj(uint64_t ipa,
     if (new_sh_mem_obj == NULL) {
         /* We run out of memory to hold new mapped memory buffers */
         TRACEF("%s: run out of memory buffer areas\n", __func__);
+        mutex_release(&module_globals_lock);
         return ERR_NO_MEMORY;
     }
 
     struct ext_mem_obj* obj;
+    struct obj_ref temp_ref;
     obj = malloc(sizeof(*obj) + ext_mem_obj_page_runs_size(1));
     if (!obj) {
         TRACEF("%s: failed to allocate ext_mem_obj\n", __func__);
         free(new_sh_mem_obj);
+        mutex_release(&module_globals_lock);
         return ERR_NO_MEMORY;
     }
 
     uint arch_mmu_flags = 0;
     arch_mmu_flags |= ARCH_MMU_FLAG_NS | ARCH_MMU_FLAG_PERM_NO_EXECUTE;
-    ext_mem_obj_initialize(obj, &(new_sh_mem_obj->obj_ref), MEM_OBJ_ID, 0,
+    ext_mem_obj_initialize(obj, &(temp_ref), MEM_OBJ_ID, 0,
                            &mem_importer_obj_compat_ops, arch_mmu_flags, 1);
     obj->page_runs[0].paddr = ipa;
     obj->page_runs[0].size = size;
 
-    int rc = memref_create_from_vmm_obj(
-            &obj->vmm_obj, 0, size, MMAP_FLAG_PROT_READ | MMAP_FLAG_PROT_WRITE,
-            &new_sh_mem_obj->handle);
+    rc = memref_create_from_vmm_obj(&obj->vmm_obj, 0, size,
+                                    MMAP_FLAG_PROT_READ | MMAP_FLAG_PROT_WRITE,
+                                    handle);
 
     if (rc != NO_ERROR) {
-        TRACEF("%s: failed (%d) to create meref \n", __func__, rc);
-        /* TODO: Check if this is enough to clean all our resources */
-        free(obj);
-        free(new_sh_mem_obj);
-        return rc;
+        TRACEF("%s: failed (%d) to create memref \n", __func__, rc);
+        goto cleanup_shared_mem_object;
     }
 
-    /* Sharing back area so Android side can also access buffer */
-    /* We have alreasy checked that size is multiple of granule_size */
+    /*
+     * Sharing back area so Android side can also access buffer
+     * We have alreasy checked that size is multiple of granule_size.
+     */
     rc = initialize_range(&(new_sh_mem_obj->range), ipa, size);
     if (rc != NO_ERROR) {
         TRACEF("%s: failed (%d) to initialize range \n", __func__, rc);
-        /* TODO: Check if this is enough to clean all our resources */
-        free(obj);
-        free(new_sh_mem_obj);
-        return rc;
+        goto cleanup_handle;
     }
 
     TRACEF("%s: sharing %ld granules at address %lx\n", __func__,
@@ -429,21 +493,36 @@ static int get_shared_mem_obj(uint64_t ipa,
 
     if (acquire_res != NO_ERROR) {
         TRACEF("%s: ARM_SMCCC_MEM_SHARE failed\n", __func__);
-        handle_close(new_sh_mem_obj->handle);
-        free(new_sh_mem_obj);
-        return HYPERVISOR_OPERATION_ERROR;
+        rc = HYPERVISOR_OPERATION_ERROR;
+        goto cleanup_handle;
     }
     new_sh_mem_obj->range.size = size;
     new_sh_mem_obj->in_use = true;
+    new_sh_mem_obj->mem_obj_destroyed = false;
     *shared_mem_obj = new_sh_mem_obj;
 
     list_add_tail(buffers->list, &new_sh_mem_obj->node);
+    goto cleanup_mutex_release;
 
-    return NO_ERROR;
+cleanup_handle:
+    handle_close(*handle);
+    *handle = NULL;
+cleanup_shared_mem_object:
+    free(new_sh_mem_obj);
+cleanup_mutex_release:
+    mutex_release(&module_globals_lock);
+    /*
+     * We are releasing our temporary reference, the created memref will keep
+     * the object alive (and if we couldn't create a reference we do not want
+     * to keep the original object around).
+     */
+    vmm_obj_del_ref(&obj->vmm_obj, &temp_ref);
+    return rc;
 }
 
 static int dmaimporter_reply_caller(struct dmaimporter_chan_ctx* ctx) {
     int rc;
+    uint32_t num_handles = 0;
     struct dmaimporter_res response = {0};
     /*
      * For now mirroring the rc received when trying to relinquish
@@ -457,8 +536,15 @@ static int dmaimporter_reply_caller(struct dmaimporter_chan_ctx* ctx) {
     switch (ctx->req_cmd) {
     case MAP_IPA:
         /* send reply */
-        rc = ktipc_send_handles(ctx->chan, ctx->res_handle, 1, &response,
-                                sizeof(response));
+        if (ctx->res_handle[0] != NULL) {
+            num_handles = 1;
+        }
+        rc = ktipc_send_handles(ctx->chan, ctx->res_handle, num_handles,
+                                &response, sizeof(response));
+        /* Closing the handle so the only one open is the one sent to client */
+        if (ctx->res_handle[0] != NULL) {
+            handle_close(ctx->res_handle[0]);
+        }
         if (rc < 0) {
             if (rc == ERR_NOT_ENOUGH_BUFFER) {
                 /* mark it as send_blocked */
@@ -503,9 +589,8 @@ static int dmaimporter_handle_msg(const struct ktipc_port* port,
     }
 
     /* read request */
-    struct handle* handles[1] = {0};
-    ctx->error = ktipc_recv_handles(chan, sizeof(req), handles, 1, &req,
-                                    sizeof(req));
+    ctx->error =
+            ktipc_recv_handles(chan, sizeof(req), NULL, 0, &req, sizeof(req));
     if (ctx->error < 0) {
         TRACEF("%s: failed (%d) to receive msg for chan\n", __func__,
                ctx->error);
@@ -515,30 +600,23 @@ static int dmaimporter_handle_msg(const struct ktipc_port* port,
     ctx->req_cmd = req.cmd;
     ctx->req_size = req.len;
     ctx->req_ipa = req.ipa;
-    ctx->req_handle = handles[0];
 
     struct shared_memory_objects* sh_mem_obj = NULL;
 
     switch (ctx->req_cmd) {
     case MAP_IPA:
-        ctx->error =
-                get_shared_mem_obj(ctx->req_ipa, ctx->req_size, &sh_mem_obj);
-
-        if ((ctx->error == NO_ERROR) && (sh_mem_obj != NULL)) {
-            ctx->res_handle[0] = sh_mem_obj->handle;
-        }
+        ctx->res_handle[0] = NULL;
+        ctx->error = get_shared_mem_obj(ctx->req_ipa, ctx->req_size,
+                                        &sh_mem_obj, &(ctx->res_handle[0]));
         break;
     case RELEASE_IPA:
-        TRACEF("%s: RELEASE_IPA with handle %p and ipa 0x%lx called\n",
-               __func__, ctx->req_handle, ctx->req_ipa);
-        if (ctx->req_handle == NULL) {
-            TRACEF("%s: RELEASE_IPA received NULL handle\n", __func__);
-            ctx->error = ERR_INVALID_ARGS;
-            return ctx->error;
-        }
+        TRACEF("%s: RELEASE_IPA with ipa 0x%lx called\n", __func__,
+               ctx->req_ipa);
+        mutex_acquire(&module_globals_lock);
         struct shared_memory_object_grp* buffers = get_buffers(ctx->req_ipa);
         if (buffers == NULL) {
             ctx->error = ERR_INVALID_ARGS;
+            mutex_release(&module_globals_lock);
             return ctx->error;
         }
         ctx->error = ERR_NOT_FOUND;
@@ -549,37 +627,44 @@ static int dmaimporter_handle_msg(const struct ktipc_port* port,
             if (sh_mem_obj == NULL) {
                 continue;
             }
-            if (sh_mem_obj->handle == ctx->req_handle) {
-                TRACEF("%s: handle %p found, call unshare and relinquish hypercall on address: 0x%lx, number granules %ldu\n",
-                       __func__, sh_mem_obj->handle,
-                       sh_mem_obj->range.start_ipa,
+            if (sh_mem_obj->range.start_ipa == ctx->req_ipa) {
+                TRACEF("%s: mem area found, call unshare and relinquish hypercall on address: 0x%lx, number granules %ldu\n",
+                       __func__, sh_mem_obj->range.start_ipa,
                        sh_mem_obj->range.num_granules);
+                if (!sh_mem_obj->mem_obj_destroyed) {
+                    /*
+                     * The external memory object has not been released, we
+                     * cannot ask pKVM to release this memory at this point.
+                     */
+                    TRACEF("%s: Memory at address %lx still in use\n", __func__,
+                           sh_mem_obj->range.start_ipa);
+                    ctx->error = ERR_BAD_STATE;
+                    mutex_release(&module_globals_lock);
+                    return ctx->error;
+                }
                 int rel_res = buffers->release_pkvm(&(sh_mem_obj->range));
                 if (rel_res == NO_ERROR) {
                     /* relinquish call succeeded */
-                    handle_close(sh_mem_obj->handle);
-                    sh_mem_obj->handle = NULL;
                     sh_mem_obj->in_use = false;
+                    sh_mem_obj->mem_obj_destroyed = false;
                     list_delete(&sh_mem_obj->node);
                     free(sh_mem_obj);
                     ctx->error = NO_ERROR;
-                    /*
-                     * ext mem object will be destroyed once all opened
-                     * references (handles, mmaped areas) are freed
-                     */
                     TRACEF("%s: release_pkvm succeeded\n", __func__);
                 } else {
-                    TRACEF("%s: relinquish handle %p failed\n", __func__,
-                           sh_mem_obj->handle);
+                    TRACEF("%s: release_pkvm on address %lx failed\n", __func__,
+                           sh_mem_obj->range.start_ipa);
                     ctx->error = HYPERVISOR_OPERATION_ERROR;
+                    mutex_release(&module_globals_lock);
                     return ctx->error;
                 }
                 break;
             }
         }
+        mutex_release(&module_globals_lock);
         if (ctx->error == ERR_NOT_FOUND) {
-            TRACEF("%s: couldn't find requested handle %p to free\n", __func__,
-                   ctx->req_handle);
+            TRACEF("%s: couldn't find requested handle %lx to free\n", __func__,
+                   ctx->req_ipa);
         }
         ctx->res_handle[0] = NULL;
         break;
