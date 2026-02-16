@@ -56,6 +56,19 @@ struct arm_ffa_notification_bitmaps {
     uint32_t hyp;
 };
 
+/* ID 0 is reserved for the normal world entity, (Hypervisor or OS Kernel). */
+#define FFA_HYP_ID 0
+/* First ID is reserved for the SPMC */
+#define FFA_SPMC_ID FFA_SWD_ID_BASE
+/* Align with Hafnium implementation */
+#define FFA_NWD_ID_LIMIT 0x7FFF
+#define FFA_SWD_ID_BASE 0x8000
+
+#define FFA_IS_VM_ID(id) \
+    ((id) != FFA_HYP_ID && ((id) & FFA_NWD_ID_LIMIT) == (id))
+#define FFA_IS_SP_ID(id) ((id) != FFA_SPMC_ID && ((id) & FFA_SWD_ID_BASE))
+#define FFA_IS_FW_ID(id) ((id) == FFA_SPMC_ID || (id) == FFA_HYP_ID)
+
 /**
  * Flags for FFA_NOTIFICATION_GET.
  *
@@ -323,6 +336,47 @@ struct smc_ret18 arm_ffa_msg_send_direct_resp2(
 ssize_t arm_ffa_console_log(const char* buf, size_t len);
 
 #if ARCH_ARM64
+/**
+ * arm_ffa_notification_handler_t - Handler function for incoming notifications
+ *
+ * @bit_number: The bit number of the notification that was signaled
+ *
+ * Return: 0 on success, LK error code on failure.
+ */
+typedef status_t (*arm_ffa_notification_handler_t)(size_t bit_number);
+
+/**
+ * arm_ffa_subscribe_notification() - Subscribe to notifications from a sender.
+ *
+ * @sender_id: The ID of the sender endpoint.
+ * @handler: The handler function to call when a notification is received.
+ *
+ * Return: allocated bit number on success, LK error code on failure.
+ */
+status_t arm_ffa_subscribe_notification(uint16_t sender_id,
+                                        arm_ffa_notification_handler_t handler);
+
+/**
+ * arm_ffa_unsubscribe_notification() - Unsubscribe from a notification.
+ *
+ * @sender_id: The ID of the sender endpoint.
+ * @bit_number: The bit number to unsubscribe.
+ *
+ * Return: 0 on success, LK error code on failure.
+ */
+status_t arm_ffa_unsubscribe_notification(uint16_t sender_id,
+                                          size_t bit_number);
+
+/**
+ * arm_ffa_signal_notification() - Signal a notification to a receiver.
+ *
+ * @receiver_id: The ID of the receiver endpoint.
+ * @bit_number: The bit number to signal.
+ *
+ * Return: 0 on success, LK error code on failure.
+ */
+status_t arm_ffa_signal_notification(uint16_t receiver_id, size_t bit_number);
+
 /**
  * arm_ffa_direct_req2_handler_t - Handler function for DIRECT_REQ2 calls
  *

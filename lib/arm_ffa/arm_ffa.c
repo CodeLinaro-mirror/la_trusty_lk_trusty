@@ -29,6 +29,7 @@
 #include <err.h>
 #include <interface/arm_ffa/arm_ffa.h>
 #include <inttypes.h>
+#include <kernel/event.h>
 #include <kernel/mutex.h>
 #include <kernel/vm.h>
 #include <lib/arm_ffa/arm_ffa.h>
@@ -37,6 +38,7 @@
 #include <lk/init.h>
 #include <lk/macros.h>
 #include <platform.h>
+#include <platform/interrupts.h>
 #include <string.h>
 #include <sys/types.h>
 #include <trace.h>
@@ -56,6 +58,8 @@ static bool supports_notification_get = false;
 static bool console_log_is_unsupported;
 static mutex_t ffa_rxtx_buffer_lock = MUTEX_INITIAL_VALUE(ffa_rxtx_buffer_lock);
 #if ARCH_ARM64
+#define INVALID_INT ~0U
+static unsigned int notification_pending_interrupt = INVALID_INT;
 static bool send_direct_req2_is_unsupported;
 
 static struct bst_root arm_ffa_direct_req2_handler_tree =
@@ -78,6 +82,45 @@ struct arm_ffa_direct_req2_bst_obj {
 };
 static int arm_ffa_direct_req2_handler_compare(struct bst_node* a,
                                                struct bst_node* b);
+
+static thread_t* ffa_notification_dispatch_thread;
+static event_t notification_pending_event =
+        EVENT_INITIAL_VALUE(notification_pending_event,
+                            0,
+                            EVENT_FLAG_AUTOUNSIGNAL);
+
+/**
+ * struct arm_ffa_notification_bst_obj - Binary search tree object for
+ * ffa_notification handler
+ * @bst_node: BST node
+ * @bit_number: the bit number of the incoming notification
+ * @is_vm: true if the notification is for a VM, false if for an SP
+ * @handler: Pointer to the handler function
+ */
+struct arm_ffa_notification_bst_obj {
+    struct bst_node bst_node;
+    size_t bit_number;
+    bool is_vm;
+    arm_ffa_notification_handler_t handler;
+};
+
+static struct bst_root arm_ffa_notification_handler_tree =
+        BST_ROOT_INITIAL_VALUE;
+/* Protects arm_ffa_notification_handler_tree lookup and modification */
+static spin_lock_t arm_ffa_notification_tree_lock = SPIN_LOCK_INITIAL_VALUE;
+/*
+ * Serializes subscription and unsubscription operations (held across SMC calls)
+ * to avoid having to track in-progress bind/unbind operations, and protects
+ * the allocation bitmaps (used_sp_bitmaps, used_vm_bitmaps).
+ */
+static mutex_t arm_ffa_notification_lock =
+        MUTEX_INITIAL_VALUE(arm_ffa_notification_lock);
+
+static uint64_t used_sp_bitmaps;
+static uint64_t used_vm_bitmaps;
+static struct arm_ffa_notification_bst_obj* active_dispatch_obj = NULL;
+static event_t dispatch_finished_event =
+        EVENT_INITIAL_VALUE(dispatch_finished_event, 0, 0);
 #endif
 
 struct ffa_feature_check {
@@ -1068,7 +1111,7 @@ static status_t arm_ffa_mem_retrieve_req_is_implemented(
 
 static status_t arm_ffa_notification_pending_interrupt_is_implemented(
         bool* is_implemented,
-        size_t* npi) {
+        unsigned int* npi) {
     ffa_features2_t features2;
     bool is_implemented_val = false;
     status_t res;
@@ -1088,12 +1131,22 @@ static status_t arm_ffa_notification_pending_interrupt_is_implemented(
 }
 
 bool arm_ffa_is_sending_notifications_supported(void) {
-    return supports_notification_set;
+#if ARCH_ARM64
+    return ffa_init_state == ARM_FFA_INIT_SUCCESS && supports_notification_set;
+#else
+    return false;
+#endif
 }
 
 bool arm_ffa_is_receiving_notifications_supported(void) {
-    return supports_notification_bind && supports_notification_unbind &&
-           supports_notification_get;
+#if ARCH_ARM64
+    return ffa_init_state == ARM_FFA_INIT_SUCCESS &&
+           supports_notification_bind && supports_notification_unbind &&
+           supports_notification_get &&
+           notification_pending_interrupt != INVALID_INT;
+#else
+    return false;
+#endif
 }
 
 /* Helper function to set up the tx buffer with standard values
@@ -1647,6 +1700,248 @@ status_t arm_ffa_mem_relinquish(uint64_t handle) {
     return res;
 }
 
+#if ARCH_ARM64
+enum handler_return notification_pending_handler(void* arg) {
+    event_signal(&notification_pending_event, false);
+    return INT_RESCHEDULE;
+}
+
+static int arm_ffa_notification_handler_compare(struct bst_node* a,
+                                                struct bst_node* b) {
+    struct arm_ffa_notification_bst_obj* obj_a =
+            containerof(a, struct arm_ffa_notification_bst_obj, bst_node);
+    struct arm_ffa_notification_bst_obj* obj_b =
+            containerof(b, struct arm_ffa_notification_bst_obj, bst_node);
+
+    if (obj_a->is_vm < obj_b->is_vm) {
+        return -1;
+    } else if (obj_a->is_vm > obj_b->is_vm) {
+        return 1;
+    } else {
+        if (obj_a->bit_number < obj_b->bit_number) {
+            return -1;
+        } else if (obj_a->bit_number > obj_b->bit_number) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void arm_ffa_notification_dispatch_bitmap(uint64_t bitmap, bool is_vm) {
+    struct arm_ffa_notification_bst_obj* found_obj = NULL;
+    const char* type_str = is_vm ? "VM" : "SP";
+
+    for (size_t i = 0; i < sizeof(bitmap) * 8; ++i) {
+        if (!(bitmap & (1ULL << i))) {
+            continue;
+        }
+
+        struct arm_ffa_notification_bst_obj search_obj = {
+                .bst_node = BST_NODE_INITIAL_VALUE,
+                .bit_number = i,
+                .is_vm = is_vm,
+                .handler = NULL};
+
+        spin_lock(&arm_ffa_notification_tree_lock);
+        found_obj =
+                bst_search_type(&arm_ffa_notification_handler_tree, &search_obj,
+                                arm_ffa_notification_handler_compare,
+                                struct arm_ffa_notification_bst_obj, bst_node);
+        active_dispatch_obj = found_obj;
+        spin_unlock(&arm_ffa_notification_tree_lock);
+
+        if (found_obj) {
+            found_obj->handler(i);
+
+            spin_lock(&arm_ffa_notification_tree_lock);
+            active_dispatch_obj = NULL;
+            spin_unlock(&arm_ffa_notification_tree_lock);
+
+            event_signal(&dispatch_finished_event, true);
+        } else {
+            LTRACEF("could not dispatch incoming %s notification %zu\n",
+                    type_str, i);
+        }
+    }
+}
+
+static int __NO_RETURN arm_ffa_notification_dispatch(void* arg) {
+    struct arm_ffa_notification_bitmaps bitmaps;
+    while (true) {
+        event_wait(&notification_pending_event);
+        LTRACEF("processing an FF-A notification pending event\n");
+
+        status_t ret = arm_ffa_call_notification_get(&bitmaps);
+        if (ret != NO_ERROR) {
+            panic("arm_ffa_notification_get failed!\n");
+        }
+
+        arm_ffa_notification_dispatch_bitmap(bitmaps.sp, false /* is_vm */);
+        arm_ffa_notification_dispatch_bitmap(bitmaps.vm, true /* is_vm */);
+    }
+}
+
+static status_t find_first_unset_bit(uint64_t val) {
+    if (val == ~(uint64_t)0) {
+        return ERR_NOT_ENOUGH_BUFFER;
+    }
+    return (status_t)__builtin_ctzll(~val);
+}
+
+status_t arm_ffa_subscribe_notification(
+        uint16_t sender_id,
+        arm_ffa_notification_handler_t handler) {
+    struct arm_ffa_notification_bst_obj* new_node;
+    uint64_t* used_bitmap;
+
+    if (!arm_ffa_is_receiving_notifications_supported())
+        return ERR_NOT_SUPPORTED;
+
+    if (!handler)
+        return ERR_INVALID_ARGS;
+
+    status_t ret;
+    size_t bit_number;
+    bool is_vm = FFA_IS_VM_ID(sender_id);
+
+    new_node = calloc(1, sizeof(*new_node));
+    if (!new_node) {
+        LTRACEF("ERROR: not enough memory for notification handler\n");
+        return ERR_NO_MEMORY;
+    }
+
+    if (is_vm) {
+        used_bitmap = &used_vm_bitmaps;
+    } else if (FFA_IS_SP_ID(sender_id)) {
+        used_bitmap = &used_sp_bitmaps;
+    } else {
+        ret = ERR_NOT_SUPPORTED;
+        goto err_free_node;
+    }
+
+    mutex_acquire(&arm_ffa_notification_lock);
+
+    ret = find_first_unset_bit(*used_bitmap);
+    if (ret < 0) {
+        TRACEF("Unable to find first unset bit: %d\n", ret);
+        goto err_unlock;
+    }
+    bit_number = ret;
+    new_node->bit_number = bit_number;
+    new_node->is_vm = is_vm;
+    new_node->handler = handler;
+
+    spin_lock(&arm_ffa_notification_tree_lock);
+    if (!bst_insert(&arm_ffa_notification_handler_tree, &new_node->bst_node,
+                    arm_ffa_notification_handler_compare)) {
+        spin_unlock(&arm_ffa_notification_tree_lock);
+        ret = ERR_BAD_STATE;
+        goto err_unlock;
+    }
+    spin_unlock(&arm_ffa_notification_tree_lock);
+
+    ret = arm_ffa_call_notification_bind(sender_id, bit_number);
+    if (ret < 0) {
+        TRACEF("Unable to bind notification bit %zu for sender_id %u: %d\n",
+               bit_number, sender_id, ret);
+        goto err_delete;
+    }
+
+    *used_bitmap |= 1ULL << bit_number;
+    mutex_release(&arm_ffa_notification_lock);
+    return bit_number;
+
+err_delete:
+    spin_lock(&arm_ffa_notification_tree_lock);
+    bst_delete(&arm_ffa_notification_handler_tree, &new_node->bst_node);
+    spin_unlock(&arm_ffa_notification_tree_lock);
+err_unlock:
+    mutex_release(&arm_ffa_notification_lock);
+err_free_node:
+    free(new_node);
+    return ret;
+}
+
+status_t arm_ffa_unsubscribe_notification(uint16_t sender_id,
+                                          size_t bit_number) {
+    if (!arm_ffa_is_receiving_notifications_supported())
+        return ERR_NOT_SUPPORTED;
+
+    if (bit_number >= 64)
+        return ERR_INVALID_ARGS;
+
+    bool is_vm = FFA_IS_VM_ID(sender_id);
+    struct arm_ffa_notification_bst_obj search_node = {
+            .bst_node = BST_NODE_INITIAL_VALUE,
+            .bit_number = bit_number,
+            .is_vm = is_vm,
+            .handler = NULL};
+    uint64_t* used_bitmap;
+    status_t ret;
+
+    if (is_vm) {
+        used_bitmap = &used_vm_bitmaps;
+    } else if (FFA_IS_SP_ID(sender_id)) {
+        used_bitmap = &used_sp_bitmaps;
+    } else {
+        return ERR_NOT_SUPPORTED;
+    }
+
+    mutex_acquire(&arm_ffa_notification_lock);
+
+    /* Verify the subscription exists before modifying external state */
+    spin_lock(&arm_ffa_notification_tree_lock);
+    struct bst_node* found = bst_search(&arm_ffa_notification_handler_tree,
+                                        &search_node.bst_node,
+                                        arm_ffa_notification_handler_compare);
+    if (!found) {
+        spin_unlock(&arm_ffa_notification_tree_lock);
+        ret = ERR_BAD_STATE;
+        goto err_unlock;
+    }
+    spin_unlock(&arm_ffa_notification_tree_lock);
+
+    ret = arm_ffa_call_notification_unbind(sender_id, bit_number);
+    if (ret < 0) {
+        goto err_unlock;
+    }
+    *used_bitmap &= ~(1ULL << bit_number);
+
+    spin_lock(&arm_ffa_notification_tree_lock);
+    bst_delete(&arm_ffa_notification_handler_tree, found);
+
+    struct arm_ffa_notification_bst_obj* found_obj =
+            containerof(found, struct arm_ffa_notification_bst_obj, bst_node);
+
+    while (active_dispatch_obj == found_obj) {
+        spin_unlock(&arm_ffa_notification_tree_lock);
+        mutex_release(&arm_ffa_notification_lock);
+
+        event_wait(&dispatch_finished_event);
+
+        mutex_acquire(&arm_ffa_notification_lock);
+        spin_lock(&arm_ffa_notification_tree_lock);
+    }
+    spin_unlock(&arm_ffa_notification_tree_lock);
+
+    free(found_obj);
+    ret = NO_ERROR;
+err_unlock:
+    mutex_release(&arm_ffa_notification_lock);
+    return ret;
+}
+
+status_t arm_ffa_signal_notification(uint16_t receiver_id, size_t bit_number) {
+    if (!arm_ffa_is_sending_notifications_supported())
+        return ERR_NOT_SUPPORTED;
+
+    if (bit_number >= 64)
+        return ERR_INVALID_ARGS;
+
+    return arm_ffa_call_notification_set(receiver_id, 1ULL << bit_number);
+}
+#endif
+
 static status_t arm_ffa_setup(void) {
     status_t res;
     uint16_t ver_major_ret;
@@ -1741,6 +2036,43 @@ static status_t arm_ffa_setup(void) {
         TRACEF("Warning FFA_MEM_RETRIEVE_REQ does not have 64 bit reference count (%zu)\n",
                ref_count_num_bits);
     }
+
+#if ARCH_ARM64
+    /*
+     * This check needs a version guard to prevent the SPD from failing
+     * with `FFA_ERROR_INVALID_PARAMETER`. The SPD expects all arguments
+     * to be FIDs, but `FFA_FEAT_NOTIFICATION_PENDING_INT` is simply 1.
+     */
+    if (ffa_version >= FFA_VERSION(1, 1)) {
+        unsigned int interrupt;
+        res = arm_ffa_notification_pending_interrupt_is_implemented(
+                &is_implemented, &interrupt);
+        if (res != NO_ERROR) {
+            TRACEF("Error checking if the notification pending interrupt is set (err=%d)\n",
+                   res);
+            return res;
+        }
+        if (is_implemented) {
+            notification_pending_interrupt = interrupt;
+        } else {
+            TRACEF("Notification pending interrupt is not set\n");
+        }
+
+        if (notification_pending_interrupt != INVALID_INT) {
+            ffa_notification_dispatch_thread =
+                    thread_create("ffa-notification-dispatcher",
+                                  arm_ffa_notification_dispatch, NULL,
+                                  HIGH_PRIORITY, DEFAULT_STACK_SIZE);
+            if (!ffa_notification_dispatch_thread) {
+                panic("failed to create FF-A notification dispatch thread!\n");
+            }
+            thread_resume(ffa_notification_dispatch_thread);
+            register_int_handler(notification_pending_interrupt,
+                                 notification_pending_handler, NULL);
+            unmask_interrupt(notification_pending_interrupt);
+        }
+    }
+#endif
 
     ffa_buf_size = 1U << buf_size_log2;
     ASSERT((ffa_buf_size % FFA_PAGE_SIZE) == 0);
