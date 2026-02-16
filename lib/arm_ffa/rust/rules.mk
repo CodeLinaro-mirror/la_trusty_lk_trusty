@@ -46,12 +46,17 @@ MODULE_DEPS := \
 MODULE_BINDGEN_ALLOW_FUNCTIONS := \
 	arm_ffa_get_init_state \
 	arm_ffa_get_version \
+	arm_ffa_is_sending_notifications_supported \
+	arm_ffa_is_receiving_notifications_supported \
 	arm_ffa_mem_reclaim \
 	arm_ffa_mem_share_kernel_buffer \
 	arm_ffa_msg_send_direct_req2 \
 	arm_ffa_partition_info_get_count \
 	arm_ffa_partition_info_get_desc \
 	arm_ffa_register_direct_req2_handler \
+	arm_ffa_signal_notification \
+	arm_ffa_subscribe_notification \
+	arm_ffa_unsubscribe_notification \
 
 MODULE_BINDGEN_ALLOW_TYPES := \
 	arm_ffa_init \

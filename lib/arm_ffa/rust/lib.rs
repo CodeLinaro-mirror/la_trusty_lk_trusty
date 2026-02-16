@@ -26,10 +26,15 @@
 use crate::sys::arm_ffa_get_init_state;
 use crate::sys::arm_ffa_get_version;
 use crate::sys::arm_ffa_init_state;
+use crate::sys::arm_ffa_is_receiving_notifications_supported;
+use crate::sys::arm_ffa_is_sending_notifications_supported;
 use crate::sys::arm_ffa_mem_reclaim;
 use crate::sys::arm_ffa_mem_share_kernel_buffer;
 use crate::sys::arm_ffa_msg_send_direct_req2;
 use crate::sys::arm_ffa_register_direct_req2_handler;
+use crate::sys::arm_ffa_signal_notification;
+use crate::sys::arm_ffa_subscribe_notification;
+use crate::sys::arm_ffa_unsubscribe_notification;
 use crate::sys::smc_ret18;
 
 use core::mem::MaybeUninit;
@@ -241,4 +246,66 @@ pub fn partition_info_get_desc(
     // SAFETY: If arm_ffa_partition_info_get_desc succeeded we can assume elements 0 though
     // `count_out` have valid partition info descriptors.
     Ok(descs[0..count_out].iter().map(|e| unsafe { e.assume_init_ref() }))
+}
+
+pub type BitNumber = usize;
+
+/// Returns true if sending FF-A notifications is supported.
+pub fn is_sending_notifications_supported() -> bool {
+    // SAFETY: This function only reads a static which is only written to once during an LK init
+    // hook. LK init hooks run sequentially so it has no safety requirements to avoid data races
+    // when reading from this variable.
+    unsafe { arm_ffa_is_sending_notifications_supported() }
+}
+
+/// Returns true if receiving FF-A notifications is supported.
+pub fn is_receiving_notifications_supported() -> bool {
+    // SAFETY: This function only reads a static which is only written to once during an LK init
+    // hook. LK init hooks run sequentially so it has no safety requirements to avoid data races
+    // when reading from this variable.
+    unsafe { arm_ffa_is_receiving_notifications_supported() }
+}
+
+/// Subscribes to notifications from a given sender.
+pub fn subscribe_notification(
+    sender_ffa_id: EndpointID,
+    handler: extern "C" fn(BitNumber) -> status_t,
+) -> Result<BitNumber, LkError> {
+    // SAFETY: `handler` is a function pointer, so it's fine if it's called concurrently.
+    // We know it will be valid to call as long as it's registered because it'll be valid
+    // the whole life of the program.
+    let rc = unsafe { arm_ffa_subscribe_notification(sender_ffa_id, Some(handler)) };
+    if rc < 0 {
+        LkError::from_lk(rc)?;
+    }
+    rc.try_into().map_err(|_| LkError::ERR_BAD_STATE)
+}
+
+/// Unsubscribes from notifications from a given sender.
+pub fn unsubscribe_notification(
+    sender_ffa_id: EndpointID,
+    bit_number: BitNumber,
+) -> Result<(), LkError> {
+    // SAFETY: The underlying C implementation searches for and deletes the
+    // subscription node. If the subscription does not exist, it returns an error.
+    // No argument values cause undefined behavior.
+    let rc = unsafe { arm_ffa_unsubscribe_notification(sender_ffa_id, bit_number) };
+    if rc < 0 {
+        LkError::from_lk(rc)?;
+    }
+    Ok(())
+}
+
+/// Signals a notification to a receiver.
+pub fn signal_notification(
+    receiver_ffa_id: EndpointID,
+    bit_number: BitNumber,
+) -> Result<(), LkError> {
+    // SAFETY: This call simply triggers an FF-A SMC with the provided arguments.
+    // No argument values cause undefined behavior.
+    let rc = unsafe { arm_ffa_signal_notification(receiver_ffa_id, bit_number) };
+    if rc < 0 {
+        LkError::from_lk(rc)?;
+    }
+    Ok(())
 }
