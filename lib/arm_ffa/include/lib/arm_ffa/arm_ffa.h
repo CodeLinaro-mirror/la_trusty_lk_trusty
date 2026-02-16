@@ -42,6 +42,38 @@ enum arm_ffa_init_state {
 };
 
 /**
+ * struct arm_ffa_notification_bitmaps - The notification bitmaps returned by
+ * &SMC_FC_FFA_NOTIFICATION_GET.
+ * @sp: Secure partition notifications bitmap
+ * @vm: VM notifications bitmap
+ * @spm: SPM framework notifications bitmap
+ * @hyp: Hypervisor framework notifications bitmap
+ */
+struct arm_ffa_notification_bitmaps {
+    uint64_t sp;
+    uint64_t vm;
+    uint32_t spm;
+    uint32_t hyp;
+};
+
+/**
+ * Flags for FFA_NOTIFICATION_GET.
+ *
+ * @FFA_NOTIFICATION_GET_RETURN_SP: return bitmap for notifications pended by
+ * SPs.
+ * @FFA_NOTIFICATION_GET_RETURN_VM: return bitmap for notifications pended by
+ * VMs.
+ * @FFA_NOTIFICATION_GET_RETURN_SPM: return bitmap for notifications pended by
+ * the SPM.
+ * @FFA_NOTIFICATION_GET_RETURN_HYP: return bitmap for notifications pended by
+ * the hypervisor.
+ */
+#define FFA_NOTIFICATION_GET_RETURN_SP 0x1
+#define FFA_NOTIFICATION_GET_RETURN_VM 0x2
+#define FFA_NOTIFICATION_GET_RETURN_SPM 0x4
+#define FFA_NOTIFICATION_GET_RETURN_HYP 0x8
+
+/**
  * arm_ffa_get_init_state() - Return the current state of FF-A initialization.
  *
  * Return: one of the &enum arm_ffa_init_state values.
