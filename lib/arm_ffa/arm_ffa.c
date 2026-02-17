@@ -36,6 +36,7 @@
 #include <lib/trusty/uuid.h>
 #include <lk/init.h>
 #include <lk/macros.h>
+#include <platform.h>
 #include <string.h>
 #include <sys/types.h>
 #include <trace.h>
@@ -661,7 +662,7 @@ struct smc_ret18 arm_ffa_msg_send_direct_resp2(
 }
 
 #if ARCH_ARM64
-status_t arm_ffa_msg_send_direct_req2(
+status_t arm_ffa_msg_send_direct_req2_oneshot(
         uuid_t uuid,
         uint16_t receiver_id,
         const uint64_t args[static ARM_FFA_MSG_EXTENDED_ARGS_COUNT],
@@ -726,6 +727,37 @@ status_t arm_ffa_msg_send_direct_req2(
                 (uint32_t)smc_ret.r0);
         return ERR_NOT_VALID;
     }
+}
+
+status_t arm_ffa_msg_send_direct_req2(
+        uuid_t uuid,
+        uint16_t receiver_id,
+        const uint64_t args[static ARM_FFA_MSG_EXTENDED_ARGS_COUNT],
+        struct smc_ret18* resp) {
+    status_t res;
+    lk_time_ns_t t0;
+    /* Use an initial 1 ms delay */
+    lk_time_t delay = 1;
+
+    res = arm_ffa_msg_send_direct_req2_oneshot(uuid, receiver_id, args, resp);
+    while (res == ERR_BUSY) {
+        /* Record the current time before the smc */
+        t0 = current_time_ns();
+        res = arm_ffa_msg_send_direct_req2_oneshot(uuid, receiver_id, args,
+                                                   resp);
+        if (res != ERR_BUSY) {
+            return res;
+        }
+        if (delay >= 1000) {
+            LTRACEF("Retrying FFA_MSG_SEND_DIRECT_REQ2 with delay longer than 1 second\n");
+        }
+        thread_sleep_until_ns(t0 + (delay * 1000ULL * 1000));
+        if (delay < 60000) {
+            /* double the delay for the next retry */
+            delay *= 2;
+        }
+    }
+    return res;
 }
 #endif
 

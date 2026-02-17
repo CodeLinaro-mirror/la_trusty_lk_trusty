@@ -22,19 +22,29 @@
  */
 #pragma once
 
+#include <lk/compiler.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <uapi/trusty_peer_id.h>
 
+__BEGIN_CDECLS
+
 /**
- * trusty_peer_id_copy() - Copies a `struct trusty_peer_id` into a
- * `struct trusty_peer_id_storage` after checking for overflow.
+ * trusty_peer_id_copy() - Copies a &struct trusty_peer_id into a
+ * &struct trusty_peer_id_storage after checking for overflow.
  *
- * @dst: The zero-initialized `struct trusty_peer_id_storage` to copy to.
- * @dst_len_out: The length of the peer ID copied.
- * @src: The `struct trusty_peer_id` to copy from.
- * @src_len: The length of the src peer ID.
+ * @dst:         A possibly-uninitialized &struct trusty_peer_id_storage to copy
+ *               into.
+ * @dst_len_out: On success, the length of the peer ID copied (so, same as
+ *               @src_len).
+ * @src:         The &struct trusty_peer_id to copy from.
+ * @src_len:     The length of the @src peer ID.
+ *
+ * Return: true if successful, false if @src was too large to fit in @dst.
  */
-int trusty_peer_id_copy(struct trusty_peer_id_storage* dst,
-                        size_t* dst_len_out,
-                        const struct trusty_peer_id* src,
-                        size_t peer_id_len);
+bool trusty_peer_id_copy(struct trusty_peer_id_storage* dst,
+                         size_t* dst_len_out,
+                         const struct trusty_peer_id* src,
+                         size_t peer_id_len);
+
+__END_CDECLS
