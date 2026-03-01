@@ -278,7 +278,7 @@ static status_t arm_ffa_call_mem_retrieve_req(uint32_t* total_len,
 
     if (ffa_version < FFA_VERSION(1, 1)) {
         len = offsetof(struct ffa_mtd_v1_0, emad[0]) +
-              req_v1_0->emad_count * sizeof(struct ffa_emad);
+              req_v1_0->emad_count * sizeof(struct ffa_emad_v1_0);
     } else {
         len = req_v1_1->emad_offset +
               req_v1_1->emad_count * req_v1_1->emad_size;
@@ -376,7 +376,7 @@ static status_t arm_ffa_call_mem_share(size_t num_comp_mrd,
 
     if (ffa_version < FFA_VERSION(1, 1)) {
         len = offsetof(struct ffa_mtd_v1_0, emad[0]) +
-              (req_v1_0->emad_count * sizeof(struct ffa_emad)) +
+              (req_v1_0->emad_count * sizeof(struct ffa_emad_v1_0)) +
               (num_comp_mrd * sizeof(struct ffa_comp_mrd)) +
               (num_cons_mrd * sizeof(struct ffa_cons_mrd));
     } else {
@@ -910,7 +910,7 @@ static void arm_ffa_populate_receive_req_tx_buffer(uint16_t sender_id,
     struct ffa_mtd_v1_0* req_v1_0 = ffa_tx;
     struct ffa_mtd_v1_1* req_v1_1 = ffa_tx;
     struct ffa_mtd_common* req = ffa_tx;
-    struct ffa_emad* emad;
+    struct ffa_emad_common* emad;
     DEBUG_ASSERT(is_mutex_held(&ffa_rxtx_buffer_lock));
 
     if (ffa_version < FFA_VERSION(1, 1)) {
@@ -930,15 +930,20 @@ static void arm_ffa_populate_receive_req_tx_buffer(uint16_t sender_id,
          * TODO: Also support stream endpoints. Possibly more than one.
          */
         req_v1_0->emad_count = 1;
-        emad = req_v1_0->emad;
+        emad = &req_v1_0->emad[0].common;
+        memset(emad, 0, sizeof(struct ffa_emad_v1_0));
     } else {
         req_v1_1->emad_count = 1;
-        req_v1_1->emad_size = sizeof(struct ffa_emad);
+        if (ffa_version < FFA_VERSION(1, 2)) {
+            req_v1_1->emad_size = sizeof(struct ffa_emad_v1_0);
+        } else {
+            req_v1_1->emad_size = sizeof(struct ffa_emad_v1_2);
+        }
         req_v1_1->emad_offset = sizeof(struct ffa_mtd_v1_1);
-        emad = (struct ffa_emad*)((uint8_t*)req_v1_1 + req_v1_1->emad_offset);
+        emad = (struct ffa_emad_common*)((uint8_t*)req_v1_1 + req_v1_1->emad_offset);
+        memset(emad, 0, req_v1_1->emad_size);
     }
 
-    memset(emad, 0, sizeof(struct ffa_emad));
     emad[0].mapd.endpoint_id = ffa_local_id;
 }
 
@@ -950,7 +955,7 @@ static void arm_ffa_populate_share_tx_buffer(uint16_t receiver_id,
     struct ffa_mtd_v1_0* req_v1_0 = ffa_tx;
     struct ffa_mtd_v1_1* req_v1_1 = ffa_tx;
     struct ffa_mtd_common* req = ffa_tx;
-    struct ffa_emad* emad;
+    struct ffa_emad_common* emad;
     ffa_mem_attr8_t attributes = 0;
     ffa_mem_perm8_t permissions = 0;
     uint32_t comp_mrd_offset = 0;
@@ -992,15 +997,20 @@ static void arm_ffa_populate_share_tx_buffer(uint16_t receiver_id,
          * TODO: Also support stream endpoints. Possibly more than one.
          */
         req_v1_0->emad_count = 1;
-        emad = req_v1_0->emad;
+        emad = &req_v1_0->emad[0].common;
+        memset(emad, 0, sizeof(struct ffa_emad_v1_0));
     } else {
         req_v1_1->emad_count = 1;
-        req_v1_1->emad_size = sizeof(struct ffa_emad);
+        if (ffa_version < FFA_VERSION(1, 2)) {
+            req_v1_1->emad_size = sizeof(struct ffa_emad_v1_0);
+        } else {
+            req_v1_1->emad_size = sizeof(struct ffa_emad_v1_2);
+        }
         req_v1_1->emad_offset = sizeof(struct ffa_mtd_v1_1);
-        emad = (struct ffa_emad*)((uint8_t*)req_v1_1 + req_v1_1->emad_offset);
+        emad = (struct ffa_emad_common*)((uint8_t*)req_v1_1 + req_v1_1->emad_offset);
+        memset(emad, 0, req_v1_1->emad_size);
     }
 
-    memset(emad, 0, sizeof(struct ffa_emad));
     emad[0].mapd.endpoint_id = receiver_id;
     if (arch_mmu_flags & ARCH_MMU_FLAG_PERM_RO) {
         permissions |= FFA_MEM_PERM_RO;
@@ -1010,13 +1020,14 @@ static void arm_ffa_populate_share_tx_buffer(uint16_t receiver_id,
     emad[0].mapd.memory_access_permissions = permissions;
     if (ffa_version < FFA_VERSION(1, 1)) {
         /* We only support one emad */
-        comp_mrd_offset = sizeof(struct ffa_mtd_v1_0) + sizeof(struct ffa_emad);
+        comp_mrd_offset = sizeof(struct ffa_mtd_v1_0) + sizeof(struct ffa_emad_v1_0);
+        comp_mrd = (struct ffa_comp_mrd*)((uint8_t*)emad + sizeof(struct ffa_emad_v1_0));
     } else {
-        comp_mrd_offset = sizeof(struct ffa_mtd_v1_1) + sizeof(struct ffa_emad);
+        comp_mrd_offset = sizeof(struct ffa_mtd_v1_1) + req_v1_1->emad_size;
+        comp_mrd = (struct ffa_comp_mrd*)((uint8_t*)emad + req_v1_1->emad_size);
     }
     emad[0].comp_mrd_offset = comp_mrd_offset;
 
-    comp_mrd = (struct ffa_comp_mrd*)((uint8_t*)emad + sizeof(struct ffa_emad));
     comp_mrd->total_page_count = num_ffa_pages;
     comp_mrd->address_range_count = 1;
     comp_mrd->address_range_array[0].address = buffer;
@@ -1109,7 +1120,7 @@ status_t arm_ffa_mem_retrieve_start(uint16_t sender_id,
     struct ffa_mtd_v1_0* mtd_v1_0;
     struct ffa_mtd_v1_1* mtd_v1_1;
     struct ffa_mtd_common* mtd;
-    struct ffa_emad* emad;
+    struct ffa_emad_common* emad;
     struct ffa_comp_mrd* comp_mrd;
     uint32_t computed_len;
     uint32_t header_size;
@@ -1137,11 +1148,11 @@ status_t arm_ffa_mem_retrieve_start(uint16_t sender_id,
 
         mtd_v1_0 = ffa_rx;
         if (fragment_len <
-            offsetof(struct ffa_mtd_v1_0, emad) + sizeof(struct ffa_emad)) {
+            offsetof(struct ffa_mtd_v1_0, emad) + sizeof(struct ffa_emad_v1_0)) {
             TRACEF("Fragment too short for endpoint memory access descriptor\n");
             return ERR_IO;
         }
-        emad = mtd_v1_0->emad;
+        emad = &mtd_v1_0->emad[0].common;
 
         /*
          * We don't retrieve the memory on behalf of anyone else, so we only
@@ -1158,16 +1169,15 @@ status_t arm_ffa_mem_retrieve_start(uint16_t sender_id,
         }
 
         mtd_v1_1 = ffa_rx;
-        /*
-         * We know from the check above that
-         *   fragment_len >= sizeof(ffa_mtd_v1) >= sizeof(ffa_emad)
-         * so we can rewrite the following
-         *   fragment_len < emad_offset + sizeof(ffa_emad)
-         * into
-         *   fragment_len - sizeof(ffa_emad) < emad_offset
-         * to avoid a potential overflow.
-         */
-        if (fragment_len - sizeof(struct ffa_emad) < mtd_v1_1->emad_offset) {
+        if (mtd_v1_1->emad_size < sizeof(struct ffa_emad_v1_0)) {
+            TRACEF("Endpoint memory access descriptor too short\n");
+            return ERR_IO;
+        }
+        if (fragment_len < mtd_v1_1->emad_offset) {
+            TRACEF("Fragment too short for endpoint memory access descriptor\n");
+            return ERR_IO;
+        }
+        if (fragment_len - mtd_v1_1->emad_offset < mtd_v1_1->emad_size) {
             TRACEF("Fragment too short for endpoint memory access descriptor\n");
             return ERR_IO;
         }
@@ -1179,11 +1189,19 @@ status_t arm_ffa_mem_retrieve_start(uint16_t sender_id,
             TRACEF("Endpoint memory access descriptor not aligned to 16 bytes\n");
             return ERR_IO;
         }
-        emad = (struct ffa_emad*)((uint8_t*)mtd_v1_1 + mtd_v1_1->emad_offset);
+        emad = (struct ffa_emad_common*)((uint8_t*)mtd_v1_1 + mtd_v1_1->emad_offset);
 
         if (mtd_v1_1->emad_count != 1) {
             TRACEF("unexpected response count %d != 1\n", mtd_v1_1->emad_count);
             return ERR_IO;
+        }
+
+        if (mtd_v1_1->emad_size >= sizeof(struct ffa_emad_v1_2)) {
+            struct ffa_emad_v1_2* emad_v1_2 = (struct ffa_emad_v1_2*)emad;
+            if (emad_v1_2->impdef[0] || emad_v1_2->impdef[1]) {
+                TRACEF("EMAD IMPDEF fields are not zero\n");
+                return ERR_IO;
+            }
         }
     }
 
