@@ -572,8 +572,8 @@ static struct ipc_chan* chan_alloc(uint32_t flags,
     obj_ref_init(&chan->peer_ref);
     obj_ref_init(&chan->handle_ref);
 
-    if (peer_id && trusty_peer_id_copy(&chan->id, &chan->id_len, peer_id,
-                                       peer_id_len) != NO_ERROR) {
+    if (peer_id &&
+        !trusty_peer_id_copy(&chan->id, &chan->id_len, peer_id, peer_id_len)) {
         free(chan);
         return NULL;
     }
