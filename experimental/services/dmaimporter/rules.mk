@@ -27,6 +27,7 @@ MODULE_SRCS += \
 	$(LOCAL_DIR)/dmaimporter_service.c \
 
 MODULE_DEPS += \
+	trusty/kernel/lib/dtb_service \
 	trusty/kernel/lib/extmem \
 	trusty/kernel/lib/ktipc \
 	trusty/kernel/lib/trusty \

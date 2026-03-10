@@ -21,6 +21,8 @@
  * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
+#include <assert.h>
+#include <stdint.h>
 #define LOCAL_TRACE 1
 
 #include <err.h>
@@ -35,9 +37,13 @@
 
 #include <interface/dmaimporter/dmaimporter.h>
 
+#include <kernel/vm.h>
+#include <lib/device_tree/libfdt_helpers.h>
+#include <lib/dtb_service/dtb_service.h>
 #include <lib/extmem/extmem.h>
 #include <lib/smc/smc.h>
 #include <lib/trusty/memref.h>
+#include <libfdt.h>
 #include <uapi/mm.h>
 
 /* Next hypercall code returns page but forces hypervisor/kernel to clear it */
@@ -77,6 +83,8 @@
  * recognized
  */
 #define MEM_OBJ_ID 8276
+
+#define AUTH_TOKEN_SIZE 64
 
 struct dmaimporter_chan_ctx {
     struct handle* chan;
@@ -261,20 +269,129 @@ static int no_op_function_pkvm(struct mem_range* range) {
     return NO_ERROR;
 }
 
+static int convert_fdt_err(int err) {
+    if (err == -FDT_ERR_NOTFOUND) {
+        return ERR_NOT_FOUND;
+    }
+    return ERR_NOT_VALID;
+}
+
+static int get_auth_token_paddr(paddr_t* at_paddr, size_t* sizep) {
+    int rc;
+    const uint8_t* dtb;
+    size_t dtb_size;
+    int offset;
+
+    rc = dtb_get(&dtb, &dtb_size);
+    if (rc < 0) {
+        LTRACEF("error getting DTB (%d)\n", rc);
+        return rc;
+    }
+
+    offset = fdt_node_offset_by_compatible(dtb, -1,
+                                           "trusty,dma-importer-auth-token");
+
+    if (offset < 0) {
+        LTRACEF("error finding trusty,dma-importer-auth-token node (%d)\n",
+                offset);
+        return convert_fdt_err(offset);
+    }
+
+    rc = fdt_node_offset_by_compatible(dtb, offset,
+                                       "trusty,dma-importer-auth-token");
+    if (rc > offset) {
+        dprintf(INFO,
+                "Multiple nodes found for trusty,dma-importer-auth-token. Only using the first.\n");
+    }
+
+    rc = fdt_helper_get_reg(dtb, offset, 0, at_paddr, sizep);
+    if (rc < 0) {
+        LTRACEF("error getting reg from trusty,dma-importer-auth-token (%d)\n",
+                rc);
+        return rc;
+    }
+
+    return NO_ERROR;
+}
+
 /*
  * Function that needs to be called once when the driver is initialized.
  * It initialize the area to be used for secure buffers.
  */
 static int secure_buffer_initialize_pkvm(struct mem_range* range) {
-    TRACEF("%s: Initializing %lu granules of secure buffer at address 0x%lx\n",
-           __func__, range->num_granules, range->start_ipa);
-    struct smc_ret8 res = smc8(SMC_CUSTOM_VENDOR_MODULE, range->start_ipa,
-                               range->num_granules, 0, 0, 0, 0, 0);
-    if (res.r0 != 0) {
-        TRACEF("%s: ARM_SMCCC_MEM_SHARE failed (%lu)\n", __func__, res.r0);
-        return ERR_BAD_STATE;
+    paddr_t at_paddr = 0;
+    vaddr_t at_kvaddr = 0;
+    size_t sizep = 0;
+    int rc;
+    uint64_t fallback_auth_token[8] = {0};
+    uint64_t* auth_token = NULL;
+
+    static_assert(sizeof(fallback_auth_token) == AUTH_TOKEN_SIZE);
+
+    LTRACEF("Getting auth token from device tree\n");
+    rc = get_auth_token_paddr(&at_paddr, &sizep);
+
+    if (rc == NO_ERROR && sizep < AUTH_TOKEN_SIZE) {
+        TRACEF("Reserved memory for auth token too small. %zu extracted but %d required\n",
+               sizep, AUTH_TOKEN_SIZE);
+        rc = ERR_NOT_VALID;
     }
-    return NO_ERROR;
+
+    /* It is safe to fallback to 0 because older versions of the vendor module
+     * do not support auth tokens at all and ignore the upper registers of the
+     * SMC. Newer versions of the vendor module treat 0 as an invalid value. */
+    if (rc != NO_ERROR) {
+        auth_token = fallback_auth_token;
+    } else {
+        /* We don't set ARCH_MMU_FLAG_PERM_RO because we're going to clear the
+         * secret after using it. */
+        rc = vmm_alloc_physical(
+                vmm_get_kernel_aspace(), "dmaimporter_auth_token",
+                page_align(sizep), (void**)&at_kvaddr, 0, at_paddr, 0,
+                ARCH_MMU_FLAG_PERM_NO_EXECUTE | ARCH_MMU_FLAG_CACHED);
+
+        if (rc != NO_ERROR) {
+            TRACEF("Failed to map auth token into kernel virtual address space (%d)\n",
+                   rc);
+            return rc;
+        }
+
+        /* It's expected that the auth token is at the start of the reserved
+         * memory region.*/
+        auth_token = (uint64_t*)at_kvaddr;
+    }
+
+    static_assert(AUTH_TOKEN_SIZE == 64);
+
+    TRACEF("Initializing %lu granules of secure buffer at address 0x%lx\n",
+           range->num_granules, range->start_ipa);
+
+    struct smc_ret18 res =
+            smc18(SMC_CUSTOM_VENDOR_MODULE, range->start_ipa,
+                  range->num_granules, auth_token[0], auth_token[1],
+                  auth_token[2], auth_token[3], auth_token[4], auth_token[5],
+                  auth_token[6], auth_token[7], 0, 0, 0, 0, 0, 0, 0);
+
+    if (res.r0 != 0) {
+        TRACEF("SMC_CUSTOM_VENDOR_MDOULE failed (%lu)\n", res.r0);
+        rc = ERR_BAD_STATE;
+    } else {
+        rc = NO_ERROR;
+    }
+
+    if (at_kvaddr) {
+        /*
+         * We set up the ability to receive secure buffers once on boot.
+         * It's expected that the secret is re-populated per pVM boot so it's
+         * safe to wipe it now.
+         */
+        memset(auth_token, 0, sizep);
+        smp_mb();
+        arch_clean_invalidate_cache_range(at_kvaddr, sizep);
+        vmm_free_region(vmm_get_kernel_aspace(), at_kvaddr);
+    }
+
+    return rc;
 }
 
 /* For secure buffers, this function will release the buffer ownership. */
