@@ -111,8 +111,8 @@ struct mmu_initial_mapping mmu_initial_mappings[] = {
         /* Mark next entry as dynamic as it might be updated
            by platform_reset code to specify actual size and
            location of RAM to use */
-        {.phys = MEMBASE + KERNEL_LOAD_OFFSET,
-         .virt = KERNEL_BASE + KERNEL_LOAD_OFFSET,
+        {.phys = MEMBASE,
+         .virt = KERNEL_BASE,
          .size = MEMSIZE,
          .flags = MMU_INITIAL_MAPPING_FLAG_DYNAMIC,
          .name = "ram"},
@@ -121,7 +121,7 @@ struct mmu_initial_mapping mmu_initial_mappings[] = {
         {0, 0, 0, 0, 0}};
 
 static pmm_arena_t ram_arena = {.name = "ram",
-                                .base = MEMBASE + KERNEL_LOAD_OFFSET,
+                                .base = MEMBASE,
                                 .size = MEMSIZE,
                                 .flags = PMM_ARENA_FLAG_KMAP};
 
