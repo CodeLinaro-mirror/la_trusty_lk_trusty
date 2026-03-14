@@ -106,6 +106,12 @@ static void generic_arm64_reserve_device_tree(paddr_t ram_base,
 }
 #endif
 
+#if HAFNIUM
+#define PLATFORM_RAM_MAPPING_FLAGS 0
+#else
+#define PLATFORM_RAM_MAPPING_FLAGS MMU_INITIAL_MAPPING_FLAG_DYNAMIC
+#endif
+
 /* initial memory mappings. parsed by start.S */
 struct mmu_initial_mapping mmu_initial_mappings[] = {
         /* Mark next entry as dynamic as it might be updated
@@ -114,7 +120,7 @@ struct mmu_initial_mapping mmu_initial_mappings[] = {
         {.phys = MEMBASE,
          .virt = KERNEL_BASE,
          .size = MEMSIZE,
-         .flags = MMU_INITIAL_MAPPING_FLAG_DYNAMIC,
+         .flags = PLATFORM_RAM_MAPPING_FLAGS,
          .name = "ram"},
 
         /* null entry to terminate the list */
