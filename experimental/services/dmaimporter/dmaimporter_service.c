@@ -43,6 +43,8 @@
 /* Next hypercall code returns page but forces hypervisor/kernel to clear it */
 #define ARM_SMCCC_MEM_RELIQUINSH 0xc6000009 /* 0xc600_0009 */
 
+#define ARM_SMCCC_MEM_RELIQUINSH_NO_POISON_FLAG 1
+
 /* Next hypercall code returns page without clearing it */
 #define ARM_SMCCC_MEM_RELIQUINSH_NO_POISON 0xc600000c /* 0xc600_000c */
 
@@ -233,12 +235,18 @@ static int host_buffer_release_pkvm(struct mem_range* range) {
         TRACEF("%s: couldn't get granule size\n", __func__);
         return ERR_BAD_STATE;
     }
+#ifdef DMA_RELINQUISH_NO_POISON_AVAILABLE
+    uint64_t op = ARM_SMCCC_MEM_RELIQUINSH_NO_POISON;
+    uint64_t r3_flags = 0;
+#else
+    uint64_t op = ARM_SMCCC_MEM_RELIQUINSH;
+    uint64_t r3_flags = ARM_SMCCC_MEM_RELIQUINSH_NO_POISON_FLAG;
+#endif
     for (uint64_t granule = 0; granule < range->num_granules; granule++) {
-        hvc_res_rel = hvc8(ARM_SMCCC_MEM_RELIQUINSH_NO_POISON, range_start_ipa,
-                           0, 0, 0, 0, 0, 0);
+        hvc_res_rel = hvc8(op, range_start_ipa, 0, r3_flags, 0, 0, 0, 0);
         if (hvc_res_rel.r0 != 0) {
             rel_r0 = hvc_res_rel.r0;
-            TRACEF("%s: ARM_SMCCC_MEM_RELIQUINSH_NO_POISON failed (%lu) on address 0x%lx\n",
+            TRACEF("%s: ARM_SMCCC_MEM_RELIQUINSH failed (%lu) on address 0x%lx\n",
                    __func__, hvc_res_rel.r0, range_start_ipa);
         }
         range_start_ipa += granule_size;
