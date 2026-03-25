@@ -749,7 +749,7 @@ status_t arm_ffa_msg_send_direct_req2(
             return res;
         }
         if (delay >= 1000) {
-            TRACEF("Retrying FFA_MSG_SEND_DIRECT_REQ2 with delay longer than 1 second\n");
+            LTRACEF("Retrying FFA_MSG_SEND_DIRECT_REQ2 with delay longer than 1 second\n");
         }
         thread_sleep_until_ns(t0 + (delay * 1000ULL * 1000));
         if (delay < 60000) {
