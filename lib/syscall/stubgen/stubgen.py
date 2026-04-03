@@ -285,7 +285,7 @@ def process_table(table_file, std_file, stubs_file, rust_file, verify, arch):
         line = line.strip()
 
         # skip all lines that don't start with a syscall definition
-        # multi-line defintions are not supported.
+        # multi-line definitions are not supported.
         if not line.startswith(syscall_def):
             continue
 
@@ -343,7 +343,7 @@ def main():
             help="Check syscall table. Do not generate any files.")
     op.add_option("-d", "--std-header", type="string",
             dest="std_file", default=None,
-            help="path to syscall defintions header file.")
+            help="path to syscall definitions header file.")
     op.add_option("-s", "--stubs-file", type="string",
             dest="stub_file", default=None,
             help="path to syscall assembly stubs file.")

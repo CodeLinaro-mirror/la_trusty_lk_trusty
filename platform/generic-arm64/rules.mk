@@ -61,9 +61,14 @@ GLOBAL_DEFINES += GENERIC_ARM64_DEBUG_$(GENERIC_ARM64_DEBUG)=1
 
 MODULE_SRCS += \
 	$(LOCAL_DIR)/debug.c \
-	$(LOCAL_DIR)/dtb.c \
 	$(LOCAL_DIR)/platform.c \
 	$(LOCAL_DIR)/smc.c \
+
+ifeq (true,$(call TOBOOL,$(TRUSTY_ENABLE_EMBEDDED_DTB)))
+MODULE_SRCS += $(LOCAL_DIR)/dtb.c
+MODULE_DEPS += trusty/kernel/lib/dtb_embedded
+
+endif
 
 # smc.h uses a header here, but does not depend on anything else in lib/sm
 MODULE_INCLUDES += \
@@ -104,7 +109,6 @@ MODULE_SRCS += \
 
 MODULE_DEPS += \
 	$(LKROOT)/lib/device_tree \
-	trusty/kernel/lib/dtb_embedded \
 	trusty/kernel/lib/dtb_service \
 	trusty/kernel/lib/ktipc \
 
