@@ -23,7 +23,7 @@
 
 #include <assert.h>
 #include <stdint.h>
-#define LOCAL_TRACE 1
+#define LOCAL_TRACE 0
 
 #include <err.h>
 #include <inttypes.h>
@@ -190,8 +190,8 @@ static int mem_share_unshare_worker(struct mem_range* range, bool share) {
         return ERR_BAD_STATE;
     }
     do {
-        TRACEF("%s: %s called with base 0x%lx and granule size %lu\n", __func__,
-               op, current_start, remaining_granules);
+        LTRACEF("%s: %s called with base 0x%lx and granule size %lu\n",
+                __func__, op, current_start, remaining_granules);
         struct smc_ret8 hvc_res = hvc8(hvc_code, current_start,
                                        remaining_granules, 0, 0, 0, 0, 0);
         if (hvc_res.r0 == INVALID_PARAMETER) {
@@ -204,7 +204,7 @@ static int mem_share_unshare_worker(struct mem_range* range, bool share) {
                    __func__, op, hvc_res.r0, hvc_res.r1);
             return ERR_BAD_STATE;
         }
-        TRACEF("%s: Number of shared granules: %lu\n", __func__, hvc_res.r1);
+        LTRACEF("%s: Number of shared granules: %lu\n", __func__, hvc_res.r1);
         remaining_granules -= hvc_res.r1;
         current_start += (hvc_res.r1 * granule_size);
     } while (remaining_granules);
@@ -233,7 +233,7 @@ static int host_buffer_release_pkvm(struct mem_range* range) {
                unshare_result);
         return ERR_BAD_STATE;
     } else {
-        TRACEF("%s: ARM_SMCCC_MEM_UNSHARE succeeded\n", __func__);
+        LTRACEF("%s: ARM_SMCCC_MEM_UNSHARE succeeded\n", __func__);
     }
     uint64_t rel_r0 = 0;
     struct smc_ret8 hvc_res_rel;
@@ -501,11 +501,11 @@ static inline bool block_range_overlap(uint64_t range1_start,
 static struct shared_memory_object_grp* get_buffers(uint64_t ipa) {
     if (address_in_range(HOST_SHARED_BUFFER_RANGE_START,
                          HOST_SHARED_BUFFER_RANGE_SIZE, ipa)) {
-        TRACEF("%s: Received host buffer at address 0x%lx\n", __func__, ipa);
+        LTRACEF("%s: Received host buffer at address 0x%lx\n", __func__, ipa);
         return &host_buffers;
     } else if (address_in_range(SECURE_BUFFER_RANGE_START,
                                 SECURE_BUFFER_RANGE_SIZE, ipa)) {
-        TRACEF("%s: Received secure buffer at address 0x%lx\n", __func__, ipa);
+        LTRACEF("%s: Received secure buffer at address 0x%lx\n", __func__, ipa);
         return &secure_buffers;
     } else {
         TRACEF("%s: invalid ipa provided: 0x%lx\n", __func__, ipa);
@@ -611,8 +611,8 @@ static int get_shared_mem_obj(uint64_t ipa,
         goto cleanup_handle;
     }
 
-    TRACEF("%s: sharing %ld granules at address %lx\n", __func__,
-           new_sh_mem_obj->range.num_granules, ipa);
+    LTRACEF("%s: sharing %ld granules at address %lx\n", __func__,
+            new_sh_mem_obj->range.num_granules, ipa);
 
     int acquire_res = buffers->acquire_pkvm(&(new_sh_mem_obj->range));
 
@@ -735,8 +735,8 @@ static int dmaimporter_handle_msg(const struct ktipc_port* port,
                                         &sh_mem_obj, &(ctx->res_handle[0]));
         break;
     case RELEASE_IPA:
-        TRACEF("%s: RELEASE_IPA with ipa 0x%lx called\n", __func__,
-               ctx->req_ipa);
+        LTRACEF("%s: RELEASE_IPA with ipa 0x%lx called\n", __func__,
+                ctx->req_ipa);
         mutex_acquire(&module_globals_lock);
         struct shared_memory_object_grp* buffers = get_buffers(ctx->req_ipa);
         if (buffers == NULL) {
@@ -753,9 +753,9 @@ static int dmaimporter_handle_msg(const struct ktipc_port* port,
                 continue;
             }
             if (sh_mem_obj->range.start_ipa == ctx->req_ipa) {
-                TRACEF("%s: mem area found, call unshare and relinquish hypercall on address: 0x%lx, number granules %ldu\n",
-                       __func__, sh_mem_obj->range.start_ipa,
-                       sh_mem_obj->range.num_granules);
+                LTRACEF("%s: mem area found, call unshare and relinquish hypercall on address: 0x%lx, number granules %ldu\n",
+                        __func__, sh_mem_obj->range.start_ipa,
+                        sh_mem_obj->range.num_granules);
                 if (!sh_mem_obj->mem_obj_destroyed) {
                     /*
                      * The external memory object has not been released, we
@@ -775,7 +775,7 @@ static int dmaimporter_handle_msg(const struct ktipc_port* port,
                     list_delete(&sh_mem_obj->node);
                     free(sh_mem_obj);
                     ctx->error = NO_ERROR;
-                    TRACEF("%s: release_pkvm succeeded\n", __func__);
+                    LTRACEF("%s: release_pkvm succeeded\n", __func__);
                 } else {
                     TRACEF("%s: release_pkvm on address %lx failed\n", __func__,
                            sh_mem_obj->range.start_ipa);
