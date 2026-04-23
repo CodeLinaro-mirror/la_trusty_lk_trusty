@@ -29,6 +29,7 @@ pub use crate::sys::event_source_open;
 pub use crate::sys::event_source_publish;
 pub use crate::sys::event_source_signal;
 use alloc::ffi::CString;
+use alloc::vec;
 use alloc::vec::Vec;
 use core::ffi::CStr;
 use core::ptr::null;
@@ -68,6 +69,14 @@ unsafe impl Sync for EventSource {}
 // SAFETY: EventSource may be sent between threads since any thread is allowed to publish and signal
 // it, not just the thread that created it.
 unsafe impl Send for EventSource {}
+
+/// Creates an EventSource for a single UUID, publishes the event and opens an EventClient for it.
+pub fn create_event_pair(evt_name: CString, uuid: Uuid) -> Result<(EventSource, EventClient)> {
+    let evt_source = EventSource::create(evt_name.clone(), vec![uuid])?;
+    evt_source.publish()?;
+    let evt_client = EventClient::open(&evt_name, uuid)?;
+    Ok((evt_source, evt_client))
+}
 
 impl EventSource {
     /// Creates a new event_source object.
