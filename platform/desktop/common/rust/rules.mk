@@ -32,10 +32,12 @@ MODULE_SRCS += \
 
 MODULE_LIBRARY_DEPS += \
 	$(call FIND_CRATE,log) \
+	$(call FIND_CRATE,zerocopy) \
 	packages/modules/Virtualization/libs/libfdt \
 	trusty/user/base/lib/trusty-std \
 	trusty/user/desktop/test/data \
 	trusty/kernel/lib/dtb_service/rust \
+	trusty/kernel/lib/shared/android_firmware \
 	trusty/kernel/lib/shared/peer_id/rust \
 	trusty/kernel/lib/vmm_obj_service/rust \
 
