@@ -35,6 +35,12 @@ MODULE_SRCS := \
 # libc-ext headers by the time sancov is being configured
 MODULE_DISABLE_COVERAGE := true
 
+ifeq ($(call TOBOOL,$(TRUSTY_USERSPACE)),true)
+MODULE_LIBRARY_EXPORTED_DEPS += trusty/user/base/lib/libc-trusty
+else
+MODULE_LIBRARY_EXPORTED_DEPS += trusty/kernel/lib/libc-trusty
+endif
+
 # Needs to include the userspace library makefile, since userspace libc also
 # depends on this module.
 include make/library.mk
