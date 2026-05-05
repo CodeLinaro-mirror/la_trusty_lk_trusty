@@ -2,6 +2,7 @@ LOCAL_DIR := $(GET_LOCAL_DIR)
 
 MODULE := $(LOCAL_DIR)
 
+MODULE_RUST_EDITION := 2021
 MODULE_CRATE_NAME := vmm_obj_service_rust
 
 MODULE_SRCS += \

@@ -25,6 +25,7 @@ LOCAL_DIR := $(GET_LOCAL_DIR)
 
 MODULE := $(LOCAL_DIR)
 
+MODULE_RUST_EDITION := 2021
 MODULE_CRATE_NAME := platform_generic_arm64_map_dt_data
 
 MODULE_SRCS += \
