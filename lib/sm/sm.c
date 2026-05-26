@@ -540,14 +540,6 @@ status_t sm_vm_notifier_unregister(struct sm_vm_notifier* notif) {
     }
 
     spin_lock_irqsave(&sm_vm_lock, state);
-    /*
-     * Check the node with the lock held to avoid
-     * it getting removed during the check
-     */
-    if (!list_in_list(&notif->node)) {
-        ret = ERR_NOT_FOUND;
-        goto err_notif_not_in_list;
-    }
     if ((uintptr_t)notif == atomic_load(&sm_vm_active_notifier)) {
         spin_unlock_irqrestore(&sm_vm_lock, state);
 
@@ -566,6 +558,16 @@ status_t sm_vm_notifier_unregister(struct sm_vm_notifier* notif) {
 
         /* Nothing else to do here, the notifier is already out of the list */
         return NO_ERROR;
+    }
+    /*
+     * Check the node with the lock held to avoid
+     * it getting removed during the check. We need to do this
+     * after the check above because the active notifier is not
+     * in the notifier list.
+     */
+    if (!list_in_list(&notif->node)) {
+        ret = ERR_NOT_FOUND;
+        goto err_notif_not_in_list;
     }
 
     vm = bst_search_key_type(&sm_vm_tree, &notif->client_id, sm_vm_compare_key,
