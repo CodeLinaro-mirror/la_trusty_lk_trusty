@@ -666,10 +666,6 @@ static int dmaimporter_reply_caller(struct dmaimporter_chan_ctx* ctx) {
         }
         rc = ktipc_send_handles(ctx->chan, ctx->res_handle, num_handles,
                                 &response, sizeof(response));
-        /* Closing the handle so the only one open is the one sent to client */
-        if (ctx->res_handle[0] != NULL) {
-            handle_close(ctx->res_handle[0]);
-        }
         if (rc < 0) {
             if (rc == ERR_NOT_ENOUGH_BUFFER) {
                 /* mark it as send_blocked */
@@ -678,6 +674,17 @@ static int dmaimporter_reply_caller(struct dmaimporter_chan_ctx* ctx) {
                 TRACEF("%s: failed (%d) to send_reply\n", __func__, rc);
                 ctx->error = rc;
             }
+        }
+        /*
+         * Closing the handle so the only one open is the one sent to client,
+         * but only if we are not going to retry sending the message later.
+         * On the retry case the handle will be closed after either successfully
+         * sending it or after failing in such a way that we are not going to
+         * send anything back to the caller.
+         */
+        if ((ctx->res_handle[0] != NULL) && (!ctx->send_blocked)) {
+            handle_close(ctx->res_handle[0]);
+            ctx->res_handle[0] = NULL;
         }
         break;
     case RELEASE_IPA: {
@@ -824,6 +831,14 @@ static int dmaimporter_handle_connect(const struct ktipc_port* port,
 
 static void dmaimporter_handle_channel_cleanup(void* ctx_v) {
     struct dmaimporter_chan_ctx* ctx = ctx_v;
+    if (ctx->res_handle[0] != NULL) {
+        /*
+         * We kept the handle alive because we were trying to send it over a
+         * retry but now we are closing the connection. Free the handle.
+         */
+        handle_close(ctx->res_handle[0]);
+        ctx->res_handle[0] = NULL;
+    }
 
     free(ctx);
 }
