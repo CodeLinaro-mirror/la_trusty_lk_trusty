@@ -609,6 +609,10 @@ static status_t sm_vm_get_locked(ext_mem_obj_id_t client_id,
     if (!vm) {
         return ERR_NOT_FOUND;
     }
+    if (vm->state != SM_VM_STATE_AVAILABLE) {
+        /* VM is being created or torn down; refuse all new refs */
+        return ERR_BAD_STATE;
+    }
 
     obj_add_ref(&vm->refobj, ref);
     *out_vm = vm;
