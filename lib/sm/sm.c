@@ -762,6 +762,13 @@ static long sm_ffa_handle_framework_msg(struct smc_ret18* regs) {
                 break;
 
             case SM_VM_STATE_DESTROY_NOTIFIED:
+                /*
+                 * There should be only one reference left because sm_vm_get()
+                 * now returns an error outside of the AVAILABLE state, but
+                 * check just to be safe
+                 */
+                DEBUG_ASSERT(obj_has_only_ref(&vm->refobj, &vm->self_ref));
+
                 /* Mark the VM for freeing since we're done with it */
                 vm->state = SM_VM_STATE_READY_TO_FREE;
                 bst_delete(&sm_vm_tree, &vm->node);
@@ -871,6 +878,7 @@ static int __NO_RETURN sm_vm_notifier_loop(void* arg) {
 
             LTRACEF_LEVEL(2, "Freeing VM %" PRIu64 "\n", vm->client_id);
             DEBUG_ASSERT(vm->state == SM_VM_STATE_READY_TO_FREE);
+            DEBUG_ASSERT(obj_has_only_ref(&vm->refobj, &vm->self_ref));
             obj_del_ref(&vm->refobj, &vm->self_ref, NULL);
             free(vm);
         }
