@@ -126,7 +126,7 @@ void vqueue_signal_avail(struct vqueue* vq) {
 static int _vqueue_get_avail_buf_locked(struct vqueue* vq,
                                         struct vqueue_buf* iovbuf) {
     uint16_t next_idx;
-    struct vring_desc* desc;
+    struct vring_desc desc;
 
     DEBUG_ASSERT(vq);
     DEBUG_ASSERT(iovbuf);
@@ -191,27 +191,26 @@ static int _vqueue_get_avail_buf_locked(struct vqueue* vq,
             return ERR_NOT_VALID;
         }
 
-        desc = &vq->vring.desc[next_idx];
-        if (desc->flags & VRING_DESC_F_WRITE)
+        desc = READ_ONCE(vq->vring.desc[next_idx]);
+        if (desc.flags & VRING_DESC_F_WRITE)
             iovlist = &iovbuf->out_iovs;
         else
             iovlist = &iovbuf->in_iovs;
 
         if (iovlist->used < iovlist->cnt) {
             /* .iov_base will be set when we map this iov */
-            iovlist->iovs[iovlist->used].iov_len = desc->len;
-            iovlist->shared_mem_id[iovlist->used] =
-                    (ext_mem_obj_id_t)desc->addr;
-            assert(iovlist->shared_mem_id[iovlist->used] == desc->addr);
+            iovlist->iovs[iovlist->used].iov_len = desc.len;
+            iovlist->shared_mem_id[iovlist->used] = (ext_mem_obj_id_t)desc.addr;
+            assert(iovlist->shared_mem_id[iovlist->used] == desc.addr);
             iovlist->used++;
-            iovlist->len += desc->len;
+            iovlist->len += desc.len;
         } else {
             return ERR_TOO_BIG;
         }
 
         /* go to the next entry in the descriptor chain */
-        next_idx = desc->next;
-    } while (desc->flags & VRING_DESC_F_NEXT);
+        next_idx = desc.next;
+    } while (desc.flags & VRING_DESC_F_NEXT);
 
     return NO_ERROR;
 }
