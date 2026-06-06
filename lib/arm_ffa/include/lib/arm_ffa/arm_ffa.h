@@ -42,11 +42,21 @@ enum arm_ffa_init_state {
 };
 
 /**
- * arm_ffa_init_state() - Return the current state of FF-A initialization.
+ * arm_ffa_get_init_state() - Return the current state of FF-A initialization.
  *
  * Return: one of the &enum arm_ffa_init_state values.
  */
-enum arm_ffa_init_state arm_ffa_init_state(void);
+enum arm_ffa_init_state arm_ffa_get_init_state(void);
+
+/**
+ * arm_ffa_get_version() - Return the negotiated FF-A version.
+ *
+ * The caller must ensure that arm_ffa_get_init_state() returns success before
+ * calling this function.
+ *
+ * Return: the minor version in the lower 16 bits and major in the upper 16 bits.
+ */
+uint32_t arm_ffa_get_version(void);
 
 /**
  * arm_ffa_is_init() - Check whether this module initialized successfully.
@@ -57,7 +67,7 @@ enum arm_ffa_init_state arm_ffa_init_state(void);
  * Return: %true in case of success, %false otherwise.
  */
 static inline bool arm_ffa_is_init(void) {
-    return arm_ffa_init_state() == ARM_FFA_INIT_SUCCESS;
+    return arm_ffa_get_init_state() == ARM_FFA_INIT_SUCCESS;
 }
 
 /**
@@ -213,13 +223,39 @@ struct smc_ret18 arm_ffa_msg_send_direct_resp(
         ulong a4);
 
 /**
- * arm_ffa_msg_send_direct_req2() - Send a direct message request.
+ * arm_ffa_msg_send_direct_req2_oneshot() - Send a direct message request.
  *
  * @uuid: Handler UUID.
  * @receiver_id: Receiver ID.
  * @args: Contents of message request - x4-x17. Must not be %NULL.
  * @resp: The registers passed back in response to the direct message iff
  *        the request was successful. Must not be %NULL.
+ *
+ * The other FFA endpoint may respond with FFA_ERROR_BUSY in which case the
+ * caller is responsible for retrying the request.
+ *
+ * Return: 0 on success, LK error code on failure.
+ */
+status_t arm_ffa_msg_send_direct_req2_oneshot(
+        uuid_t uuid,
+        uint16_t receiver_id,
+        const uint64_t args[static ARM_FFA_MSG_EXTENDED_ARGS_COUNT],
+        struct smc_ret18* resp);
+
+/**
+ * arm_ffa_msg_send_direct_req2() - Send a direct message request and retry on FFA_ERROR_BUSY.
+ *
+ * @uuid: Handler UUID.
+ * @receiver_id: Receiver ID.
+ * @args: Contents of message request - x4-x17. Must not be %NULL.
+ * @resp: The registers passed back in response to the direct message iff
+ *        the request was successful. Must not be %NULL.
+ *
+ * If the other FFA endpoint responds with FFA_ERROR_BUSY the request is
+ * immediately retried. If it's still busy then this function keeps retrying
+ * with a delay that starts at 1ms and doubles each time until it exceeds 60s.
+ * Once it passes this limit it uses a fixed delay until something other than
+ * FFA_ERROR_BUSY is returned.
  *
  * Return: 0 on success, LK error code on failure.
  */
@@ -228,7 +264,6 @@ status_t arm_ffa_msg_send_direct_req2(
         uint16_t receiver_id,
         const uint64_t args[static ARM_FFA_MSG_EXTENDED_ARGS_COUNT],
         struct smc_ret18* resp);
-
 /**
  * arm_ffa_msg_send_direct_resp2() - Send a direct message response.
  *
@@ -327,3 +362,13 @@ status_t arm_ffa_partition_info_get_desc(uuid_t uuid_obj,
                                          size_t* count_out);
 
 #endif
+
+/**
+ * arm_ffa_get_id() - Get the FF-A ID of our secure partition.
+ *
+ * Returns a non-negative ID, or a negative value in case of error:
+ * * %ERR_NOT_READY   - the ID has not been initialized.
+ * * %ERR_NOT_VALID   - the ID is not valid, e.g., because
+ *                      FF-A has failed to initialize.
+ */
+int32_t arm_ffa_get_id(void);

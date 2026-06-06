@@ -25,6 +25,7 @@ LOCAL_DIR := $(GET_LOCAL_DIR)
 
 MODULE := $(LOCAL_DIR)
 
+MODULE_RUST_EDITION := 2021
 MODULE_CRATE_NAME := platform_desktop_common
 
 MODULE_SRCS += \
@@ -32,10 +33,13 @@ MODULE_SRCS += \
 
 MODULE_LIBRARY_DEPS += \
 	$(call FIND_CRATE,log) \
+	$(call FIND_CRATE,zerocopy) \
 	packages/modules/Virtualization/libs/libfdt \
 	trusty/user/base/lib/trusty-std \
 	trusty/user/desktop/test/data \
 	trusty/kernel/lib/dtb_service/rust \
+	trusty/kernel/lib/shared/android_firmware \
+	trusty/kernel/lib/shared/peer_id/rust \
 	trusty/kernel/lib/vmm_obj_service/rust \
 
 include make/library.mk

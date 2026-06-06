@@ -34,7 +34,6 @@ MODULE_DEPS += \
 
 	# TODO: disabled because linking fails with CFI disabled.
 	# trusty/kernel/lib/shared/binder_discover \
-	# trusty/kernel/lib/shared/device_tree/service/kernel \
 
 GLOBAL_INCLUDES += \
 	$(LOCAL_DIR)/include \

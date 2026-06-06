@@ -23,6 +23,7 @@ LOCAL_DIR := $(GET_LOCAL_DIR)
 
 MODULE := $(LOCAL_DIR)
 
+MODULE_RUST_EDITION := 2021
 MODULE_CRATE_NAME := arm_ffa
 
 MODULE_SRCS += \
@@ -33,6 +34,7 @@ MODULE_ADD_IMPLICIT_DEPS := false
 MODULE_DEPS := \
 	$(LKROOT)/lib/rust_support \
 	trusty/kernel/lib/arm_ffa \
+	trusty/kernel/lib/shared/peer_id/rust \
 	trusty/kernel/lib/smc \
 	trusty/user/base/lib/liballoc-rust \
 	trusty/user/base/lib/libcompiler_builtins-rust \
@@ -42,6 +44,8 @@ MODULE_DEPS := \
 	$(call FIND_CRATE,zerocopy) \
 
 MODULE_BINDGEN_ALLOW_FUNCTIONS := \
+	arm_ffa_get_init_state \
+	arm_ffa_get_version \
 	arm_ffa_mem_reclaim \
 	arm_ffa_mem_share_kernel_buffer \
 	arm_ffa_msg_send_direct_req2 \
@@ -50,6 +54,7 @@ MODULE_BINDGEN_ALLOW_FUNCTIONS := \
 	arm_ffa_register_direct_req2_handler \
 
 MODULE_BINDGEN_ALLOW_TYPES := \
+	arm_ffa_init \
 	ffa_part_info_desc \
 
 MODULE_BINDGEN_ALLOW_VARS := \
@@ -62,6 +67,7 @@ ZEROCOPY_DERIVES := \
 	zerocopy::FromBytes,zerocopy::Immutable,zerocopy::KnownLayout \
 
 MODULE_BINDGEN_FLAGS += \
+	--rustified-enum arm_ffa_init_state \
 	--with-derive-custom="ffa_part_info_desc=$(ZEROCOPY_DERIVES)" \
 	--with-derive-custom="ffa_part_info_desc__bindgen_ty_1=$(ZEROCOPY_DERIVES)" \
 	--with-derive-custom="smc_ret18=$(ZEROCOPY_DERIVES)" \

@@ -47,7 +47,14 @@
 #include <sys/types.h>
 #include <trace.h>
 #include <uapi/mm.h>
+#include <uapi/trusty_peer_id.h>
 #include <version.h>
+
+#if WITH_LIB_ARM_FFA
+#include <lib/arm_ffa/arm_ffa.h>
+#endif
+
+#include "instance_id.h"
 
 #define LOCAL_TRACE 0
 
@@ -447,6 +454,9 @@ static user_addr_t add_to_user_stack(struct trusty_thread* trusty_thread,
 #define AT_RANDOM 25
 #define AT_HWCAP2 26
 #define HWCAP2_MTE (1 << 18)
+#define TRUSTY_AT_INSTANCE_ID_PTR 1000001
+#define TRUSTY_AT_INSTANCE_ID_SIZE 1000002
+#define TRUSTY_AT_SELF_PEER_IDS 1000003
 
 /*
  * Pass data to libc on the user stack.
@@ -472,6 +482,40 @@ trusty_thread_write_elf_tables(struct trusty_thread* trusty_thread,
             add_to_user_stack(trusty_thread, app_name, strlen(app_name) + 1,
                               sizeof(user_addr_t), stack_ptr);
 
+    user_addr_t instance_id_ptr = 0;
+    user_addr_t instance_id_size = 0;
+    if (trusty_thread->app->props.auxval_instance_id) {
+        const uint8_t* ptr;
+        int size_or_err = get_instance_id(&ptr);
+        if (size_or_err > 0) {
+            instance_id_ptr = add_to_user_stack(trusty_thread,
+                                                ptr, size_or_err,
+                                                1, stack_ptr);
+            instance_id_size = size_or_err;
+        }
+    }
+
+    user_addr_t self_peer_ids_addr = 0;
+    if (trusty_thread->app->props.auxval_self_peer_ids) {
+        uint64_t terminator = 0;
+        self_peer_ids_addr = add_to_user_stack(
+            trusty_thread, &terminator, sizeof(terminator),
+            sizeof(terminator), stack_ptr);
+
+#if WITH_LIB_ARM_FFA
+        int32_t ffa_id = arm_ffa_get_id();
+        if (ffa_id >= 0) {
+            struct trusty_peer_id_vmid_ffa_sized ffa_peer_id = {
+                .size = sizeof(struct trusty_peer_id_vmid_ffa),
+                .peer_id = TRUSTY_PEER_ID_VMID_FFA_VALUE(ffa_id),
+            };
+
+            self_peer_ids_addr = add_to_user_stack(
+                trusty_thread, &ffa_peer_id, sizeof(ffa_peer_id), 1, stack_ptr);
+        }
+#endif
+    }
+
     bool mte = arch_tagging_enabled();
     /* auxv */
     user_addr_t auxv[] = {
@@ -480,6 +524,28 @@ trusty_thread_write_elf_tables(struct trusty_thread* trusty_thread,
             0};
     add_to_user_stack(trusty_thread, auxv, sizeof(auxv), sizeof(user_addr_t),
                       stack_ptr);
+
+    /*
+     * Optional auxv entries. These must be added immediately after the
+     * mandatory ones above, so they occur just _before_ them on the stack.
+     */
+    if (instance_id_ptr) {
+        user_addr_t auxv_instance_id[] = {
+                TRUSTY_AT_INSTANCE_ID_PTR,  instance_id_ptr,
+                TRUSTY_AT_INSTANCE_ID_SIZE, instance_id_size,
+        };
+        add_to_user_stack(trusty_thread, auxv_instance_id,
+                          sizeof(auxv_instance_id), sizeof(user_addr_t),
+                          stack_ptr);
+    }
+    if (self_peer_ids_addr) {
+        user_addr_t auxv_self_peer_ids[] = {
+                TRUSTY_AT_SELF_PEER_IDS, self_peer_ids_addr,
+        };
+        add_to_user_stack(trusty_thread, auxv_self_peer_ids,
+                          sizeof(auxv_self_peer_ids), sizeof(user_addr_t),
+                          stack_ptr);
+    }
 
     /* envp - for layout compatibility, unused */
     user_addr_t envp[] = {
@@ -1061,6 +1127,20 @@ static status_t load_app_config_options(struct trusty_app* trusty_app) {
             break;
         case APP_MANIFEST_CONFIG_KEY_APP_NAME:
             trusty_app->props.app_name = manifest_entry.value.app_name;
+            break;
+        case APP_MANIFEST_CONFIG_KEY_AUXVAL:
+            switch (manifest_entry.value.auxval) {
+            case TRUSTY_AT_INSTANCE_ID_PTR:
+                trusty_app->props.auxval_instance_id = true;
+                break;
+            case TRUSTY_AT_SELF_PEER_IDS:
+                trusty_app->props.auxval_self_peer_ids = true;
+                break;
+            default:
+                dprintf(CRITICAL, "unknown auxval 0x%" PRIx32 "\n",
+                        manifest_entry.value.auxval);
+                return ERR_NOT_VALID;
+            }
             break;
         case APP_MANIFEST_CONFIG_KEY_VERSION:
         case APP_MANIFEST_CONFIG_KEY_MIN_VERSION:
@@ -2076,7 +2156,8 @@ bool trusty_app_is_startup_port(const char* port_path) {
 }
 
 status_t trusty_app_request_start_by_port(const char* port_path,
-                                          const uuid_t* uuid) {
+                                          const struct trusty_peer_id* peer_id,
+                                          size_t peer_id_len) {
     struct manifest_port_entry* entry;
     struct trusty_app* owner = NULL;
     status_t ret;
@@ -2085,7 +2166,8 @@ status_t trusty_app_request_start_by_port(const char* port_path,
 
     entry = find_manifest_port_entry_locked(port_path, &owner);
 
-    if (!owner || ipc_port_check_access(entry->flags, uuid) != NO_ERROR) {
+    if (!owner || ipc_port_check_access_peer_id(entry->flags, peer_id,
+                                                peer_id_len) != NO_ERROR) {
         ret = ERR_NOT_FOUND;
     } else {
         ret = request_app_start_locked(owner);

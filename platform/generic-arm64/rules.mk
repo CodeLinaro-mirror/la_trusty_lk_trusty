@@ -61,27 +61,34 @@ GLOBAL_DEFINES += GENERIC_ARM64_DEBUG_$(GENERIC_ARM64_DEBUG)=1
 
 MODULE_SRCS += \
 	$(LOCAL_DIR)/debug.c \
-	$(LOCAL_DIR)/dtb.c \
 	$(LOCAL_DIR)/platform.c \
 	$(LOCAL_DIR)/smc.c \
+
+ifeq (true,$(call TOBOOL,$(TRUSTY_ENABLE_EMBEDDED_DTB)))
+MODULE_SRCS += $(LOCAL_DIR)/dtb.c
+MODULE_DEPS += trusty/kernel/lib/dtb_embedded
+
+endif
 
 # smc.h uses a header here, but does not depend on anything else in lib/sm
 MODULE_INCLUDES += \
 	$(TRUSTY_TOP)/trusty/kernel/lib/sm/include \
+	$(TRUSTY_TOP)/trusty/user/base/interface/smc/include \
 
 MODULE_DEPS += \
 	dev/timer/arm_generic \
 
+# Increase stack size in VM builds for init hook thread for virtio-msg driver
+ifeq (true,$(call TOBOOL,$(TRUSTY_VM_GUEST)))
+PRIMARY_BOOTSTRAP2_STACK_SIZE ?= 12288
+endif
 # vsock-rust only supports aarch64 (and x86_64)
 MODULE_DEPS += \
 	dev/virtio/vsock-rust \
 
 # We include the ARM TRNG library here instead of trusty/device
 # because it should be available on all generic ARMv8 devices.
-# TODO: b/379677575 - remove conditional once arm_trng supports HVCs
-ifeq (false,$(call TOBOOL,$(TRUSTY_VM_GUEST)))
 MODULE_DEPS += trusty/kernel/lib/arm_trng
-endif
 
 GLOBAL_DEFINES += \
 	MEMBASE=$(MEMBASE) \
@@ -102,7 +109,6 @@ MODULE_SRCS += \
 
 MODULE_DEPS += \
 	$(LKROOT)/lib/device_tree \
-	trusty/kernel/lib/dtb_embedded \
 	trusty/kernel/lib/dtb_service \
 	trusty/kernel/lib/ktipc \
 
@@ -119,10 +125,16 @@ MODULE_DEPS += \
 MODULE_DEFINES += MMIO_GUARD_ENABLED=1
 endif
 
-MAP_RESERVED_MEM_FROM_DT ?= false
-ifeq (true,$(call TOBOOL,$(MAP_RESERVED_MEM_FROM_DT)))
+MAP_DT_DATA_TO_USERSPACE  ?= false
+ifeq (true,$(call TOBOOL,$(MAP_DT_DATA_TO_USERSPACE)))
 MODULE_DEPS += \
-	trusty/kernel/platform/generic-arm64/map_reserved_mem \
+	trusty/kernel/platform/generic-arm64/map_dt_data \
+
+endif
+
+ifeq (true,$(call TOBOOL,$(VSOCK_WITH_VIRTIO_PCI_DRIVER)))
+MODULE_DEPS += \
+	$(LOCAL_DIR)/rust \
 
 endif
 

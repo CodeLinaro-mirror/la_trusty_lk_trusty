@@ -56,7 +56,11 @@ HOST_CC := $(CLANG_BINDIR)/clang
 HOST_SANITIZER_FLAGS := -fsanitize=address -fno-omit-frame-pointer
 HOST_RUN_ENV := ASAN_OPTIONS=symbolize=1 ASAN_SYMBOLIZER_PATH=$(CLANG_BINDIR)/llvm-symbolizer
 HOST_LIBCXX_CPPFLAGS := -stdlib=libc++ -isystem$(CLANG_BINDIR)/../include/c++/v1
-HOST_LIBCXX_LDFLAGS := -L$(CLANG_HOST_LIBDIR) -stdlib=libc++ -Wl,-rpath,$(CLANG_HOST_LIBDIR)
+# clang-r584948b moved libc++.so into an arch-specific dir
+HOST_LIBCXX_DIR := $(patsubst %/,%,$(dir $(firstword $(wildcard \
+  $(CLANG_HOST_LIBDIR)/libc++.so \
+  $(CLANG_HOST_LIBDIR)/x86_64-unknown-linux-gnu/libc++.so))))
+HOST_LIBCXX_LDFLAGS := -L$(CLANG_HOST_LIBDIR) -stdlib=libc++ -Wl,-rpath,$(HOST_LIBCXX_DIR)
 # ASAN is not compatible with GDB.
 HOST_DEBUGGER :=
 
@@ -75,6 +79,11 @@ HOST_LDFLAGS += \
 	-fcoverage-mapping \
 	-mllvm -enable-value-profiling=false
 endif
+
+# TODO(b/418738869): Disable lint to work around around issue with
+# PrintTo(char8_t), PrintTo(char16_t) in gtest-printers.h. Tracked
+# upstream as https://github.com/google/googletest/issues/4762
+HOST_FLAGS += -Wno-character-conversion
 
 # Compile test library dependencies
 HOST_LIB_ARCHIVES :=

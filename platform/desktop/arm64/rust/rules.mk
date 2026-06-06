@@ -25,6 +25,7 @@ LOCAL_DIR := $(GET_LOCAL_DIR)
 
 MODULE := $(LOCAL_DIR)
 
+MODULE_RUST_EDITION := 2021
 MODULE_CRATE_NAME := platform_desktop_arm64
 
 MODULE_SRCS += \
@@ -37,5 +38,10 @@ MODULE_LIBRARY_DEPS += \
 	trusty/kernel/lib/dtb_service/rust \
 	trusty/kernel/platform/desktop/common/rust \
 	trusty/user/base/lib/trusty-std \
+
+
+ifneq ($(BUILTIN_DEFAULT_SEED_FALLBACK),)
+MODULE_RUSTFLAGS += --cfg 'feature="missing-fdt-default-seed"'
+endif
 
 include make/library.mk

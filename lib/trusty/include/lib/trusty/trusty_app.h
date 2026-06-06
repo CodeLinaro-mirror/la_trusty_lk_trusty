@@ -30,6 +30,7 @@
 #include <kernel/thread.h>
 #include <kernel/usercopy.h>
 #include <kernel/vm.h>
+#include <lib/trusty/peer_id.h>
 #include <lib/trusty/uuid.h>
 #include <list.h>
 #include <stdbool.h>
@@ -90,6 +91,8 @@ struct trusty_app_props {
     int pinned_cpu;
     int priority;
     bool feature_bti;
+    bool auxval_instance_id;
+    bool auxval_self_peer_ids;
 };
 
 struct trusty_app_img {
@@ -197,7 +200,8 @@ bool trusty_app_is_startup_port(const char* port_path);
  * trusty_app_request_start_by_port() - Request that the application (if any)
  * that has registered the given port be started.
  * @port_path: path of the registered port.
- * @uuid: uuid of the application triggering the request.
+ * @peer_id: peer ID of the application triggering the request.
+ * @peer_id_len: the length of the above peer ID.
  *
  * If the application is already running then this function has no effect.
  * Otherwise the application will be started.
@@ -208,7 +212,8 @@ bool trusty_app_is_startup_port(const char* port_path);
  * failed to start, or NO_ERROR otherwise.
  */
 status_t trusty_app_request_start_by_port(const char* port_path,
-                                          const uuid_t* uuid);
+                                          const struct trusty_peer_id* peer_id,
+                                          size_t peer_id_len);
 
 void trusty_app_exit(int status) __NO_RETURN;
 void trusty_app_crash(uint32_t reason, uint64_t far, uint64_t elr) __NO_RETURN;

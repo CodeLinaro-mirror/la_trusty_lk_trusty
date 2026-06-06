@@ -53,7 +53,7 @@ static void arm_trng_check_for_support(void) {
     }
 
     struct smc_ret8 smc_ret;
-    smc_ret = smc8(SMC_FC_TRNG_VERSION, 0, 0, 0, 0, 0, 0, 0);
+    smc_ret = arm_smccc_invoke8(SMC_FC_TRNG_VERSION, 0, 0, 0, 0, 0, 0, 0);
     if ((long)smc_ret.r0 < 0) {
         panic("ARM TRNG version SMC error: %lx\n", smc_ret.r0);
     }
@@ -64,7 +64,8 @@ static void arm_trng_check_for_support(void) {
               trng_major_version, (long)SMC_TRNG_CURRENT_MAJOR_VERSION);
     }
 
-    smc_ret = smc8(SMC_FC_TRNG_FEATURES, ARM_TRNG_RND_SMC, 0, 0, 0, 0, 0, 0);
+    smc_ret = arm_smccc_invoke8(SMC_FC_TRNG_FEATURES, ARM_TRNG_RND_SMC, 0, 0, 0,
+                                0, 0, 0);
     if ((long)smc_ret.r0 < 0) {
         panic("ARM TRNG features SMC error: %lx\n", smc_ret.r0);
     }
@@ -97,7 +98,8 @@ void platform_random_get_bytes(uint8_t* buf, size_t len) {
         lk_time_ns_t wait_start_time = current_time_ns();
         for (;;) {
             LTRACEF("asking for %zu bytes\n", count);
-            smc_ret = smc8(ARM_TRNG_RND_SMC, count * 8, 0, 0, 0, 0, 0, 0);
+            smc_ret = arm_smccc_invoke8(ARM_TRNG_RND_SMC, count * 8, 0, 0, 0, 0,
+                                        0, 0);
             if ((long)smc_ret.r0 != TRNG_ERROR_NO_ENTROPY) {
                 break;
             }

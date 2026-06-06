@@ -16,6 +16,10 @@ GLOBAL_DEFINES += \
 	MEMBASE=$(MEMBASE) \
 	MEMSIZE=$(MEMSIZE) \
 
+# Increase stack size of init hook thread since using the ACPI
+# crate to parse the PCI routing table can otherwise exhaust the stack.
+PRIMARY_BOOTSTRAP2_STACK_SIZE ?= 16384
+
 MODULE_DEFINES += \
 	TARGET_SERIAL_IO_BASE=0x3f8 \
 
@@ -31,5 +35,6 @@ MODULE_DEPS += \
 	dev/interrupt/x86_lapic \
 	dev/timer/x86_generic \
 	trusty/kernel/lib/dtb_service \
+	trusty/kernel/lib/x86_64_rdseed_rng \
 
 include make/module.mk

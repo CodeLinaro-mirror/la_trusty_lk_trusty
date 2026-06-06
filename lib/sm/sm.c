@@ -540,14 +540,6 @@ status_t sm_vm_notifier_unregister(struct sm_vm_notifier* notif) {
     }
 
     spin_lock_irqsave(&sm_vm_lock, state);
-    /*
-     * Check the node with the lock held to avoid
-     * it getting removed during the check
-     */
-    if (!list_in_list(&notif->node)) {
-        ret = ERR_NOT_FOUND;
-        goto err_notif_not_in_list;
-    }
     if ((uintptr_t)notif == atomic_load(&sm_vm_active_notifier)) {
         spin_unlock_irqrestore(&sm_vm_lock, state);
 
@@ -566,6 +558,16 @@ status_t sm_vm_notifier_unregister(struct sm_vm_notifier* notif) {
 
         /* Nothing else to do here, the notifier is already out of the list */
         return NO_ERROR;
+    }
+    /*
+     * Check the node with the lock held to avoid
+     * it getting removed during the check. We need to do this
+     * after the check above because the active notifier is not
+     * in the notifier list.
+     */
+    if (!list_in_list(&notif->node)) {
+        ret = ERR_NOT_FOUND;
+        goto err_notif_not_in_list;
     }
 
     vm = bst_search_key_type(&sm_vm_tree, &notif->client_id, sm_vm_compare_key,
@@ -606,6 +608,10 @@ static status_t sm_vm_get_locked(ext_mem_obj_id_t client_id,
                              struct sm_vm, node);
     if (!vm) {
         return ERR_NOT_FOUND;
+    }
+    if (vm->state != SM_VM_STATE_AVAILABLE) {
+        /* VM is being created or torn down; refuse all new refs */
+        return ERR_BAD_STATE;
     }
 
     obj_add_ref(&vm->refobj, ref);
@@ -706,7 +712,7 @@ static long sm_ffa_handle_framework_msg(struct smc_ret18* regs) {
         }
         spin_unlock(&sm_vm_lock);
 
-        LTRACEF_LEVEL(2, "VM creation returning %ld\n", ret);
+        LTRACEF_LEVEL(1, "VM creation returning %ld\n", ret);
         regs->r2 = FFA_FRAMEWORK_MSG_VM_CREATED_RESP | FFA_FRAMEWORK_MSG_FLAG;
         return ret;
 
@@ -718,6 +724,8 @@ static long sm_ffa_handle_framework_msg(struct smc_ret18* regs) {
         vm = bst_search_key_type(&sm_vm_tree, &client_id, sm_vm_compare_key,
                                  struct sm_vm, node);
         if (!vm) {
+            dprintf(CRITICAL, "VM destruction for unknown %" PRIu64 "\n",
+                    client_id);
             ret = FFA_ERROR_INVALID_PARAMETERS;
         } else {
             DEBUG_ASSERT(vm->state != SM_VM_STATE_READY_TO_FREE);
@@ -754,6 +762,13 @@ static long sm_ffa_handle_framework_msg(struct smc_ret18* regs) {
                 break;
 
             case SM_VM_STATE_DESTROY_NOTIFIED:
+                /*
+                 * There should be only one reference left because sm_vm_get()
+                 * now returns an error outside of the AVAILABLE state, but
+                 * check just to be safe
+                 */
+                DEBUG_ASSERT(obj_has_only_ref(&vm->refobj, &vm->self_ref));
+
                 /* Mark the VM for freeing since we're done with it */
                 vm->state = SM_VM_STATE_READY_TO_FREE;
                 bst_delete(&sm_vm_tree, &vm->node);
@@ -775,7 +790,7 @@ static long sm_ffa_handle_framework_msg(struct smc_ret18* regs) {
         }
         spin_unlock(&sm_vm_lock);
 
-        LTRACEF_LEVEL(2, "VM destruction returning %ld\n", ret);
+        LTRACEF_LEVEL(1, "VM destruction returning %ld\n", ret);
         regs->r2 = FFA_FRAMEWORK_MSG_VM_DESTROYED_RESP | FFA_FRAMEWORK_MSG_FLAG;
         return ret;
 
@@ -863,6 +878,7 @@ static int __NO_RETURN sm_vm_notifier_loop(void* arg) {
 
             LTRACEF_LEVEL(2, "Freeing VM %" PRIu64 "\n", vm->client_id);
             DEBUG_ASSERT(vm->state == SM_VM_STATE_READY_TO_FREE);
+            DEBUG_ASSERT(obj_has_only_ref(&vm->refobj, &vm->self_ref));
             obj_del_ref(&vm->refobj, &vm->self_ref, NULL);
             free(vm);
         }
@@ -934,7 +950,7 @@ static void sm_ffa_loop(long ret, struct smc32_args* args) {
     struct smc_ret18 regs = {0};
     uint64_t extended_args[ARM_FFA_MSG_EXTENDED_ARGS_COUNT];
     STATIC_ASSERT(sizeof extended_args == sizeof regs.req2_params);
-    enum arm_ffa_init_state ffa_init_state = arm_ffa_init_state();
+    enum arm_ffa_init_state ffa_init_state = arm_ffa_get_init_state();
 
     if (atomic_load(&platform_halted)) {
         regs = arm_ffa_call_error(FFA_ERROR_ABORTED);

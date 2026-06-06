@@ -28,12 +28,22 @@
 
 use core::ffi::c_uint;
 use dtb_service::get_dtb;
-use platform_desktop_common::share_reserved_memory_if_available;
+use platform_desktop_common::{
+    share_android_firmware_info_if_available, share_reserved_memory_if_available,
+};
 use rust_support::{init::lk_init_level, LK_INIT_HOOK};
 
 extern "C" fn platform_dtb_init_func(_level: c_uint) {
-    let fdt = get_dtb().expect("Device tree should be set and valid");
-    share_reserved_memory_if_available(&fdt);
+    let fdt = get_dtb();
+    if let Ok(fdt) = fdt {
+        share_reserved_memory_if_available(&fdt);
+        share_android_firmware_info_if_available(&fdt);
+    } else {
+        #[cfg(not(feature = "missing-fdt-default-seed"))]
+        fdt.expect("Device tree should be set and valid");
+        #[cfg(feature = "missing-fdt-default-seed")]
+        platform_desktop_common::map_default_seed();
+    }
 }
 
 LK_INIT_HOOK!(platform_dtb_init, platform_dtb_init_func, lk_init_level::LK_INIT_LEVEL_THREADING);

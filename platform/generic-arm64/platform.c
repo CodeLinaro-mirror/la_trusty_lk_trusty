@@ -33,7 +33,6 @@
 #include <string.h>
 #include <sys/types.h>
 #if ARM64_BOOT_PROTOCOL_X0_DTB
-#include <vsock/vsock.h>
 #if MMIO_GUARD_ENABLED
 #include <lib/libhypervisor/libhypervisor.h>
 #endif
@@ -107,22 +106,28 @@ static void generic_arm64_reserve_device_tree(paddr_t ram_base,
 }
 #endif
 
+#if HAFNIUM
+#define PLATFORM_RAM_MAPPING_FLAGS 0
+#else
+#define PLATFORM_RAM_MAPPING_FLAGS MMU_INITIAL_MAPPING_FLAG_DYNAMIC
+#endif
+
 /* initial memory mappings. parsed by start.S */
 struct mmu_initial_mapping mmu_initial_mappings[] = {
         /* Mark next entry as dynamic as it might be updated
            by platform_reset code to specify actual size and
            location of RAM to use */
-        {.phys = MEMBASE + KERNEL_LOAD_OFFSET,
-         .virt = KERNEL_BASE + KERNEL_LOAD_OFFSET,
+        {.phys = MEMBASE,
+         .virt = KERNEL_BASE,
          .size = MEMSIZE,
-         .flags = MMU_INITIAL_MAPPING_FLAG_DYNAMIC,
+         .flags = PLATFORM_RAM_MAPPING_FLAGS,
          .name = "ram"},
 
         /* null entry to terminate the list */
         {0, 0, 0, 0, 0}};
 
 static pmm_arena_t ram_arena = {.name = "ram",
-                                .base = MEMBASE + KERNEL_LOAD_OFFSET,
+                                .base = MEMBASE,
                                 .size = MEMSIZE,
                                 .flags = PMM_ARENA_FLAG_KMAP};
 
@@ -162,33 +167,13 @@ static paddr_t generic_arm64_get_reg_base(int reg) {
 
 #endif
 
-#if ARM64_BOOT_PROTOCOL_X0_DTB
-int static pci_init_fdt(const void* fdt) {
-    int fdt_pci_offset =
-            fdt_node_offset_by_compatible(fdt, 0, "pci-host-cam-generic");
-    if (fdt_pci_offset < 0) {
-        dprintf(CRITICAL, "failed to find pci device tree node\n");
-        return ERR_NOT_FOUND;
-    }
-
-    paddr_t pci_paddr;
-    size_t pci_size;
-    int ret = fdt_helper_get_reg(fdt, fdt_pci_offset, 0, &pci_paddr, &pci_size);
-    if (ret) {
-        dprintf(CRITICAL, "failed to find get reg, err %d\n", ret);
-        return ERR_NOT_VALID;
-    }
-
-    return pci_init_mmio(pci_paddr, pci_size, 1 << 11);
-}
-#endif /* ARM64_BOOT_PROTOCOL_X0_DTB */
-
 static void platform_after_vm_init(uint level) {
 #ifdef GIC_VERSION
 #if ARM64_BOOT_PROTOCOL_X0_MEMSIZE || ARCH_ARM
     paddr_t gicc = generic_arm64_get_reg_base(SMC_GET_GIC_BASE_GICC);
     paddr_t gicd = generic_arm64_get_reg_base(SMC_GET_GIC_BASE_GICD);
     paddr_t gicr = generic_arm64_get_reg_base(SMC_GET_GIC_BASE_GICR);
+    size_t gicr_size = GICR_SIZE;
 #elif ARM64_BOOT_PROTOCOL_X0_DTB
     int ret;
     void* fdt_temp;
@@ -252,11 +237,11 @@ static void platform_after_vm_init(uint level) {
                 GICD_SIZE);
         return;
     }
-    if (gicr_size < GICR_SIZE) {
-        dprintf(CRITICAL, "unexpected gicr_size %zd < %d\n", gicr_size,
-                GICR_SIZE);
-        return;
-    }
+    /*
+     * VMs can have any number of CPUs so the GICR can be any size
+     * (proportional to the number of processors). The generic GIC
+     * driver code now asserts that we are not reading past gicr_size.
+     */
 
 #if MMIO_GUARD_ENABLED
     /*
@@ -271,7 +256,7 @@ static void platform_after_vm_init(uint level) {
     if (ret != NO_ERROR && ret != ERR_NOT_SUPPORTED) {
         dprintf(CRITICAL, "failed to mmio guard map gicd. error=%d\n", ret);
     }
-    ret = hypervisor_mmio_map_region(gicr, GICR_SIZE);
+    ret = hypervisor_mmio_map_region(gicr, gicr_size);
     if (ret != NO_ERROR && ret != ERR_NOT_SUPPORTED) {
         dprintf(CRITICAL, "failed to mmio guard map gicr. error=%d\n", ret);
     }
@@ -281,8 +266,8 @@ static void platform_after_vm_init(uint level) {
 #endif
     dprintf(SPEW,
             "gicc 0x%" PRIxPADDR ", gicd 0x%" PRIxPADDR ", gicr 0x%" PRIxPADDR
-            "\n",
-            gicc, gicd, gicr);
+            "[0x%zx]\n",
+            gicc, gicd, gicr, gicr_size);
 
     /* initialize the interrupt controller */
     struct arm_gic_init_info init_info = {
@@ -291,7 +276,7 @@ static void platform_after_vm_init(uint level) {
             .gicd_paddr = gicd,
             .gicd_size = GICD_SIZE,
             .gicr_paddr = gicr,
-            .gicr_size = GICR_SIZE,
+            .gicr_size = gicr_size,
     };
     arm_gic_init_map(&init_info);
 #endif /* GIC_VERSION */
@@ -303,7 +288,6 @@ static void platform_after_vm_init(uint level) {
     if (dtb_set(fdt, fdt_size) != NO_ERROR) {
         dprintf(CRITICAL, "failed to set device tree\n");
     }
-    pci_init_fdt(fdt); /* ignore pci init errors */
 #endif
 }
 

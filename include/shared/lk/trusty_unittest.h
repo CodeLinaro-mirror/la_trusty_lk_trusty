@@ -986,13 +986,13 @@ static inline const void* GetParam(void) {
 #define EXPECT_STRN_TEST(func, n, args...) \
     ASSERT_EXPECT_STRN_TEST(func, n, false, , args)
 #define EXPECT_STREQN(val1, val2, n, args...) \
-    EXPECT_STR_TEST(!strncmp, n, "==", val1, val2, args)
+    EXPECT_STRN_TEST(!strncmp, n, "==", val1, val2, args)
 #define EXPECT_STRNEN(val1, val2, n, args...) \
-    EXPECT_STR_TEST(strncmp, n, "!=", val1, val2, args)
+    EXPECT_STRN_TEST(strncmp, n, "!=", val1, val2, args)
 #define EXPECT_STRCASEEQN(val1, val2, n, args...) \
-    EXPECT_STR_TEST(!strncasecmp, n, "== (ignoring case)", val1, val2, args)
+    EXPECT_STRN_TEST(!strncasecmp, n, "== (ignoring case)", val1, val2, args)
 #define EXPECT_STRCASENEN(val1, val2, n, args...) \
-    EXPECT_STR_TEST(strncasecmp, n, "!= (ignoring case)", val1, val2, args)
+    EXPECT_STRN_TEST(strncasecmp, n, "!= (ignoring case)", val1, val2, args)
 
 #define ASSERT_TEST(op, args...) \
     ASSERT_EXPECT_LONG_TEST(op, true, goto test_abort;, args)
