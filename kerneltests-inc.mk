@@ -44,11 +44,6 @@ ifeq ($(LK_LIBC_IMPLEMENTATION),musl)
 MODULES += \
 	trusty/kernel/lib/libc-trusty/test \
 
-# Disabled because libcxx/libcxxabi needs floating point
-# support which we don't have in the kernel so it makes
-# builds with clang 19 and later fail.
-# trusty/kernel/lib/libcxx-trusty/test \
-
 endif
 
 include $(LKROOT)/kerneltests-inc.mk

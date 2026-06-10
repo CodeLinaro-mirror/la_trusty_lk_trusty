@@ -36,10 +36,7 @@ MODULE_LIBRARY_EXPORTED_DEPS := \
 	trusty/user/base/lib/libstdc++-trusty \
 
 else
-MODULE_LIBRARY_EXPORTED_DEPS := \
-	frameworks/native/libs/binder/trusty/kernel \
-	trusty/kernel/lib/libcxx-trusty \
-
+$(error "$(MODULE) is not supported for Trusty kernelspace.")
 endif
 
 include make/library.mk
