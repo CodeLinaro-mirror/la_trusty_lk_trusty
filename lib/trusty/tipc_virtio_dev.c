@@ -21,6 +21,7 @@
  * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
+#include <arch/arch_ops.h>
 #include <assert.h>
 #include <compiler.h>
 #include <err.h>
@@ -1043,10 +1044,15 @@ static status_t tipc_dev_reset(struct tipc_dev* dev) {
     status_t rc;
     struct tipc_ept* ept;
 
-    TRACEF("tipc_dev_reset: devid=%d state=%d\n", dev->vd.devid, dev->vd.state);
+    int oldstate = atomic_cmpxchg(&dev->vd.state, VDEV_STATE_ACTIVE,
+                                  VDEV_STATE_RESETTING);
+    TRACEF("tipc_dev_reset: devid=%d state=%d\n", dev->vd.devid, oldstate);
 
-    if (dev->vd.state == VDEV_STATE_RESET)
+    if (oldstate == VDEV_STATE_RESET) {
         return NO_ERROR;
+    } else if (oldstate == VDEV_STATE_RESETTING) {
+        return ERR_ALREADY_STARTED;
+    }
 
     /* Shutdown rx thread to block all incomming requests */
     dev->rx_stop = true;
