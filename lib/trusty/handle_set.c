@@ -44,6 +44,20 @@
 
 #define LOCAL_TRACE 0
 
+/**
+ * define MAX_HSET_DEPTH - maximum depth of handle set nesting.
+ *
+ * Limit the nesting levels for handle sets to avoid stack overflows. Allow 8
+ * levels of nesting for user-space created handle sets. Add one more level if
+ * wait_any is supported since the kernel will create an additional handle set
+ * for wait_any in that case and we want user-space to have a consistent limit.
+ */
+#if WITH_WAIT_ANY_SUPPORT
+#define MAX_HSET_DEPTH 9
+#else
+#define MAX_HSET_DEPTH 8
+#endif
+
 #ifdef SPIN_LOCK_FLAG_IRQ_FIQ
 #define SLOCK_FLAGS SPIN_LOCK_FLAG_IRQ_FIQ
 #else
@@ -207,6 +221,71 @@ found:
     return true;
 }
 
+/**
+ * get_hset_height() - Calculate the maximum nesting height of a handle.
+ * @h: Pointer to the &struct handle to query.
+ *
+ * Checks if the handle @h is a handle set. If it is not, returns 0. If it is,
+ * recursively queries all child handle sets to calculate the maximum nesting
+ * height of the subtree.
+ *
+ * Return: The maximum nesting height of the handle hierarchy, or 0 if the
+ *         handle is not a handle set.
+ */
+static uint32_t get_hset_height(struct handle* h) {
+    if (!is_handle_set(h)) {
+        return 0;
+    }
+
+    struct handle_set* hset = handle_to_handle_set(h);
+    struct handle_ref* ref;
+    uint32_t max_child_height = 0;
+
+    mutex_acquire(&hset->mlock);
+    list_for_every_entry(&hset->ref_list, ref, struct handle_ref, set_node) {
+        if (ref->handle) {
+            uint32_t h_child = get_hset_height(ref->handle);
+            if (h_child > max_child_height) {
+                max_child_height = h_child;
+            }
+        }
+    }
+    mutex_release(&hset->mlock);
+    return max_child_height + 1;
+}
+
+/**
+ * get_hset_depth() - Calculate the maximum nesting depth of a handle.
+ * @h: Pointer to the &struct handle to query.
+ *
+ * Walks up the waiter list of target handle @h searching for parent handle set
+ * references. Calculates the maximum parenting depth of the handle recursively.
+ *
+ * Return: The maximum parenting depth of the handle in nested handle sets,
+ *         where a handle set with no parent has a depth of 1.
+ */
+static uint32_t get_hset_depth(struct handle* h) {
+    struct handle_waiter* w;
+    uint32_t max_parent_depth = 0;
+    spin_lock_saved_state_t state;
+
+    spin_lock_save(&h->slock, &state, SLOCK_FLAGS);
+    list_for_every_entry(&h->waiter_list, w, struct handle_waiter, node) {
+        if (w->notify_proc == hset_waiter_notify) {
+            struct handle_ref* ref = containerof(w, struct handle_ref, waiter);
+            if (ref->parent) {
+                uint32_t d = get_hset_depth(ref->parent);
+                if (d > max_parent_depth) {
+                    max_parent_depth = d;
+                }
+            }
+        }
+    }
+    spin_unlock_restore(&h->slock, state, SLOCK_FLAGS);
+
+    return max_parent_depth + 1;
+}
+
 static int hset_attach_hset(struct handle_set* hset, struct handle_ref* ref) {
     ASSERT(ref);
     struct handle_set* new_hset = handle_to_handle_set(ref->handle);
@@ -215,6 +294,13 @@ static int hset_attach_hset(struct handle_set* hset, struct handle_ref* ref) {
     if (hset_find_target(new_hset, hset)) {
         LTRACEF("Would create circular refs\n");
         return ERR_INVALID_ARGS;
+    }
+
+    /* verify nesting limits */
+    if (get_hset_depth(&hset->handle) + get_hset_height(&new_hset->handle) >
+        MAX_HSET_DEPTH) {
+        LTRACEF("Would exceed maximum nesting depth\n");
+        return ERR_RECURSE_TOO_DEEP;
     }
 
     return hset_attach_ref(hset, ref);
