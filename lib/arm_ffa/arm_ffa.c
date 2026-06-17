@@ -1295,7 +1295,17 @@ status_t arm_ffa_mem_address_range_get(struct arm_ffa_mem_frag_info* frag_info,
     }
 
     if (addr) {
-        *addr = (paddr_t)frag_info->address_ranges[frag_idx].address;
+        uint64_t addr64 = frag_info->address_ranges[frag_idx].address;
+        if ((paddr_t)addr64 != addr64) {
+            /*
+             * On arm32, paddr_t is 32-bit. Reject addresses that do not fit
+             * rather than silently mapping the truncated low 32 bits.
+             */
+            TRACEF("address 0x%" PRIx64 " does not fit paddr_t at %zu\n",
+                   addr64, index);
+            return ERR_IO;
+        }
+        *addr = (paddr_t)addr64;
     }
     if (size) {
         *size = page_count * FFA_PAGE_SIZE;
