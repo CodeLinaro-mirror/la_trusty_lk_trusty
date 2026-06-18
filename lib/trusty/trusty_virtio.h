@@ -33,6 +33,7 @@ __BEGIN_CDECLS
 enum {
     VDEV_STATE_RESET = 0,
     VDEV_STATE_ACTIVE,
+    VDEV_STATE_RESETTING,
 };
 
 struct vdev;
