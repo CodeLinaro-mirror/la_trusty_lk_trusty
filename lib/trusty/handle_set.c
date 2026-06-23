@@ -193,64 +193,53 @@ static int hset_attach_ref(struct handle_set* hset, struct handle_ref* ref) {
     return NO_ERROR;
 }
 
-static bool hset_find_target(struct handle_set* hset,
-                             struct handle_set* target) {
-    struct handle_set* child_hset;
-    struct handle_ref* ref;
-
-    if (hset == target)
-        return true;
-
-    mutex_acquire(&hset->mlock);
-    list_for_every_entry(&hset->ref_list, ref, struct handle_ref, set_node) {
-        if (!ref->handle)
-            continue;
-
-        if (!is_handle_set(ref->handle))
-            continue;
-
-        child_hset = handle_to_handle_set(ref->handle);
-        if (hset_find_target(child_hset, target))
-            goto found;
-    }
-    mutex_release(&hset->mlock);
-    return false;
-
-found:
-    mutex_release(&hset->mlock);
-    return true;
-}
-
 /**
- * get_hset_height() - Calculate the maximum nesting height of a handle.
- * @h: Pointer to the &struct handle to query.
+ * check_cycle_and_get_height() - Calculate the maximum nesting height of
+ *                                a handle and check for cycles.
+ * @h: Pointer to the &struct handle being checked.
+ * @target: Pointer to the parent &struct handle_set we are attaching to.
  *
  * Checks if the handle @h is a handle set. If it is not, returns 0. If it is,
  * recursively queries all child handle sets to calculate the maximum nesting
- * height of the subtree.
+ * height of the subtree. Also checks if any child is equal to @target, which
+ * would create a circular reference.
  *
- * Return: The maximum nesting height of the handle hierarchy, or 0 if the
- *         handle is not a handle set.
+ * Return: The maximum nesting height of the handle hierarchy, 0 if the handle
+ *         is not a handle set, or a negative error code if a circular reference
+ *         is found.
  */
-static uint32_t get_hset_height(struct handle* h) {
+static int check_cycle_and_get_height(struct handle* h,
+                                      struct handle_set* target) {
     if (!is_handle_set(h)) {
         return 0;
     }
 
     struct handle_set* hset = handle_to_handle_set(h);
+    if (hset == target) {
+        return ERR_INVALID_ARGS;
+    }
+
     struct handle_ref* ref;
-    uint32_t max_child_height = 0;
+    int max_child_height = 0;
 
     mutex_acquire(&hset->mlock);
     list_for_every_entry(&hset->ref_list, ref, struct handle_ref, set_node) {
         if (ref->handle) {
-            uint32_t h_child = get_hset_height(ref->handle);
+            int h_child = check_cycle_and_get_height(ref->handle, target);
+            if (h_child < 0) {
+                max_child_height = h_child;
+                break;
+            }
             if (h_child > max_child_height) {
                 max_child_height = h_child;
             }
         }
     }
     mutex_release(&hset->mlock);
+
+    if (max_child_height < 0) {
+        return max_child_height;
+    }
     return max_child_height + 1;
 }
 
@@ -290,15 +279,16 @@ static int hset_attach_hset(struct handle_set* hset, struct handle_ref* ref) {
     ASSERT(ref);
     struct handle_set* new_hset = handle_to_handle_set(ref->handle);
 
-    /* check if it would create a circular references */
-    if (hset_find_target(new_hset, hset)) {
+    /* Single pass: check circular reference and get subtree height */
+    int height = check_cycle_and_get_height(&new_hset->handle, hset);
+    if (height < 0) {
         LTRACEF("Would create circular refs\n");
-        return ERR_INVALID_ARGS;
+        return height;
     }
+    DEBUG_ASSERT(height > 0);
 
     /* verify nesting limits */
-    if (get_hset_depth(&hset->handle) + get_hset_height(&new_hset->handle) >
-        MAX_HSET_DEPTH) {
+    if (get_hset_depth(&hset->handle) + (uint32_t)height > MAX_HSET_DEPTH) {
         LTRACEF("Would exceed maximum nesting depth\n");
         return ERR_RECURSE_TOO_DEEP;
     }
