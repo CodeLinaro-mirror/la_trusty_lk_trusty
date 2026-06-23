@@ -57,7 +57,7 @@ FUNCTION (x86_syscall)
     subq  $0x8, %rsp /* align stack */
 
     /* Check if syscall index (%rax) is in range */
-    cmp $nr_syscalls, %rax
+    cmpq nr_syscalls(%rip), %rax
     jae .Lundefined_syscall
 
     /* Load entry from syscall table */
