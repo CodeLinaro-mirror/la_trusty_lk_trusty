@@ -771,23 +771,26 @@ static int handle_rx_msg(struct tipc_dev* dev, struct vqueue_buf* buf) {
     ns_data = buf->in_iovs.iovs[0].iov_base + sizeof(struct tipc_hdr);
     ns_shm_cnt = ns_hdr->shm_cnt;
     ns_shm_len = ns_shm_cnt * sizeof(*ns_shm);
-    ns_data_len = ns_hdr->len - ns_shm_len;
-    ns_shm = ns_data + ns_data_len;
+    uint16_t ns_body_len = ns_hdr->len; /* READ_ONCE - ns_hdr is volatile */
     src_addr = ns_hdr->src;
     dst_addr = ns_hdr->dst;
 
-    if (ns_shm_len + ns_data_len + sizeof(struct tipc_hdr) !=
-        buf->in_iovs.iovs[0].iov_len) {
+    if ((size_t)ns_body_len + sizeof(struct tipc_hdr) !=
+                buf->in_iovs.iovs[0].iov_len ||
+        ns_shm_cnt > MAX_MSG_HANDLES || ns_shm_len > ns_body_len) {
         TRACEF("malformed message len %zu shm_len %zu msglen %zu\n",
-               ns_data_len, ns_shm_len, buf->in_iovs.iovs[0].iov_len);
+               (size_t)ns_body_len, ns_shm_len, buf->in_iovs.iovs[0].iov_len);
         ret = ERR_INVALID_ARGS;
         goto done;
     }
+    ns_data_len = ns_body_len - ns_shm_len; /* now guaranteed non-wrapping */
+    ns_shm = ns_data + ns_data_len; /* within [iov_base, iov_base+iov_len) */
 
     if (dst_addr == TIPC_CTRL_ADDR) {
         if (ns_shm_cnt != 0) {
             TRACEF("sent message with shared memory objects to control address\n");
-            return ERR_INVALID_ARGS;
+            ret = ERR_INVALID_ARGS;
+            goto done;
         }
         ret = handle_ctrl_msg(dev, src_addr, ns_data, ns_data_len);
     } else {
