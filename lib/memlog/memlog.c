@@ -196,6 +196,7 @@ static long memlog_add(ext_mem_client_id_t client_id,
     long status;
     status_t result;
     struct log_rb* rb;
+    spin_lock_saved_state_t state;
 
     if (!IS_PAGE_ALIGNED(sz) || sz == 0) {
         return SM_ERR_INVALID_PARAMETERS;
@@ -223,7 +224,13 @@ static long memlog_add(ext_mem_client_id_t client_id,
     rb->alloc = 0;
     rb->put = 0;
 
+    /*
+     * Critical section ensures that sm_memlog_notify_clients is not
+     * traversing the list concurrently with this list add operation.
+     */
+    spin_lock_save(&log_lock, &state, LOG_LOCK_FLAGS);
     list_add_head(&log_list, &log->entry);
+    spin_unlock_restore(&log_lock, state, LOG_LOCK_FLAGS);
 
     log->cb.print = memlog_print_callback;
     log->cb.commit = memlog_commit_callback;
@@ -238,13 +245,28 @@ error_failed_to_map:
 static long memlog_rm(ext_mem_client_id_t client_id, ext_mem_obj_id_t buf_id) {
     struct memlog* log;
     status_t result;
+    spin_lock_saved_state_t state;
 
+    /*
+     * memlog_get_by_id is safe to call concurrently with
+     * sm_memlog_notify_clients since neither mutates the list.
+     *
+     * It cannot run concurrently with memlog_add because SMC
+     * handlers are serialized on the single sm-stdcall thread.
+     */
     log = memlog_get_by_id(client_id, buf_id);
     if (!log) {
         return SM_ERR_INVALID_PARAMETERS;
     }
     unregister_print_callback(&log->cb);
+
+    /*
+     * Critical section ensures that sm_memlog_notify_clients is not
+     * traversing the list concurrently with this list remove operation.
+     */
+    spin_lock_save(&log_lock, &state, LOG_LOCK_FLAGS);
     list_delete(&log->entry);
+    spin_unlock_restore(&log_lock, state, LOG_LOCK_FLAGS);
     result = vmm_free_region(vmm_get_kernel_aspace(), (vaddr_t)log->rb);
     free(log);
     if (result != NO_ERROR) {
