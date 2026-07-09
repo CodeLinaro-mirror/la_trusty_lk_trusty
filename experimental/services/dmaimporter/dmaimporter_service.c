@@ -94,6 +94,7 @@ struct dmaimporter_chan_ctx {
     struct handle* res_handle[1];
     int error;
     bool send_blocked;
+    int64_t cmd_response;
 };
 
 /*
@@ -172,6 +173,7 @@ struct shared_memory_object_grp {
     struct list_node* list;
     acquire_release_pkvm_fp acquire_pkvm;
     acquire_release_pkvm_fp release_pkvm;
+    uint64_t buffer_type;
 };
 
 /*
@@ -435,13 +437,15 @@ static struct list_node sec_buff_sh_mem_list =
 static struct shared_memory_object_grp host_buffers = {
         .list = &host_buff_sh_mem_list,
         .acquire_pkvm = host_buffer_acquire_pkvm,
-        .release_pkvm = host_buffer_release_pkvm};
+        .release_pkvm = host_buffer_release_pkvm,
+        .buffer_type = HOST_ACCESSIBLE_BUFFER};
 
 /* global used to manage all the secure buffers */
 static struct shared_memory_object_grp secure_buffers = {
         .list = &sec_buff_sh_mem_list,
         .acquire_pkvm = no_op_function_pkvm,
-        .release_pkvm = secure_buffer_release_pkvm};
+        .release_pkvm = secure_buffer_release_pkvm,
+        .buffer_type = SECURE_VIDEO_DECODER_INPUT};
 
 static void mem_importer_obj_compat_destroy(struct vmm_obj* vmm_obj) {
     mutex_acquire(&module_globals_lock);
@@ -653,7 +657,7 @@ static int dmaimporter_reply_caller(struct dmaimporter_chan_ctx* ctx) {
      * For now mirroring the rc received when trying to relinquish
      * resources on the response code
      */
-    response.status = ctx->error;
+    response.cmd_response = ctx->cmd_response;
     if (ctx->error > DMA_IMPORTER_UNRECOVERABLE_ERROR) {
         /* We only keep around unrecoverable errors */
         ctx->error = 0;
@@ -701,6 +705,19 @@ static int dmaimporter_reply_caller(struct dmaimporter_chan_ctx* ctx) {
             }
         }
         break;
+    case MEMORY_RANGE_TYPE:
+        rc = ktipc_send(ctx->chan, &response, sizeof(response));
+        if (rc < 0) {
+            if (rc == ERR_NOT_ENOUGH_BUFFER) {
+                /* mark it as send_blocked */
+                ctx->send_blocked = true;
+            } else {
+                TRACEF("%s: failed (%d) to send memory range type reply\n",
+                       __func__, rc);
+                ctx->error = rc;
+            }
+        }
+        break;
     default:
         TRACEF("%s: invalid command (%d) received\n", __func__, ctx->req_cmd);
         ctx->error = ERR_NOT_VALID;
@@ -728,18 +745,22 @@ static int dmaimporter_handle_msg(const struct ktipc_port* port,
                ctx->error);
         return ctx->error;
     }
+    ctx->error = NO_ERROR;
 
     ctx->req_cmd = req.cmd;
     ctx->req_size = req.len;
     ctx->req_ipa = req.ipa;
+    ctx->cmd_response = 0;
 
     struct shared_memory_objects* sh_mem_obj = NULL;
+    struct shared_memory_objects* temp = NULL;
 
     switch (ctx->req_cmd) {
     case MAP_IPA:
         ctx->res_handle[0] = NULL;
         ctx->error = get_shared_mem_obj(ctx->req_ipa, ctx->req_size,
                                         &sh_mem_obj, &(ctx->res_handle[0]));
+        ctx->cmd_response = ctx->error;
         break;
     case RELEASE_IPA:
         LTRACEF("%s: RELEASE_IPA with ipa 0x%lx called\n", __func__,
@@ -748,11 +769,12 @@ static int dmaimporter_handle_msg(const struct ktipc_port* port,
         struct shared_memory_object_grp* buffers = get_buffers(ctx->req_ipa);
         if (buffers == NULL) {
             ctx->error = ERR_INVALID_ARGS;
+            ctx->cmd_response = ERR_INVALID_ARGS;
             mutex_release(&module_globals_lock);
             return ctx->error;
         }
         ctx->error = ERR_NOT_FOUND;
-        struct shared_memory_objects* temp;
+        ctx->cmd_response = ERR_NOT_FOUND;
         /* Check if range overlaps with existing range */
         list_for_every_entry_safe(buffers->list, sh_mem_obj, temp,
                                   struct shared_memory_objects, node) {
@@ -771,6 +793,7 @@ static int dmaimporter_handle_msg(const struct ktipc_port* port,
                     TRACEF("%s: Memory at address %lx still in use\n", __func__,
                            sh_mem_obj->range.start_ipa);
                     ctx->error = ERR_BAD_STATE;
+                    ctx->cmd_response = ERR_BAD_STATE;
                     mutex_release(&module_globals_lock);
                     return ctx->error;
                 }
@@ -782,11 +805,13 @@ static int dmaimporter_handle_msg(const struct ktipc_port* port,
                     list_delete(&sh_mem_obj->node);
                     free(sh_mem_obj);
                     ctx->error = NO_ERROR;
+                    ctx->cmd_response = NO_ERROR;
                     LTRACEF("%s: release_pkvm succeeded\n", __func__);
                 } else {
                     TRACEF("%s: release_pkvm on address %lx failed\n", __func__,
                            sh_mem_obj->range.start_ipa);
                     ctx->error = HYPERVISOR_OPERATION_ERROR;
+                    ctx->cmd_response = HYPERVISOR_OPERATION_ERROR;
                     mutex_release(&module_globals_lock);
                     return ctx->error;
                 }
@@ -800,13 +825,43 @@ static int dmaimporter_handle_msg(const struct ktipc_port* port,
         }
         ctx->res_handle[0] = NULL;
         break;
+    case MEMORY_RANGE_TYPE:
+        ctx->cmd_response = UNKNOWN_BUFFER;
+        mutex_acquire(&module_globals_lock);
+        struct shared_memory_object_grp* ipa_range_buffers =
+                get_buffers(ctx->req_ipa);
+        if (ipa_range_buffers == NULL) {
+            // Even though setting ctx->error to ERR_INVALID_ARGS will close the
+            // channel before delivering ctx->cmd_response, we set both to the
+            // same value to keep things consistent.
+            ctx->error = ERR_INVALID_ARGS;
+            ctx->cmd_response = ERR_INVALID_ARGS;
+            mutex_release(&module_globals_lock);
+            return ctx->error;
+        }
+        /* Check if range overlaps with existing range */
+        list_for_every_entry(ipa_range_buffers->list, sh_mem_obj,
+                             struct shared_memory_objects, node) {
+            if (sh_mem_obj == NULL) {
+                continue;
+            }
+            if ((sh_mem_obj->range.start_ipa == ctx->req_ipa) &&
+                (sh_mem_obj->range.size == ctx->req_size)) {
+                ctx->cmd_response = ipa_range_buffers->buffer_type;
+                break;
+            }
+        }
+        mutex_release(&module_globals_lock);
+        break;
     default:
         TRACEF("%s: invalid command (%d) received\n", __func__, ctx->req_cmd);
         ctx->error = ERR_NOT_VALID;
+        ctx->cmd_response = ERR_NOT_VALID;
         break;
     }
 
     if (ctx->error != NO_ERROR) {
+        TRACEF("%s: encountered error (%d)\n", __func__, ctx->error);
         return ctx->error;
     }
 

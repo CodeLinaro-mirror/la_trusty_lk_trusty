@@ -66,7 +66,8 @@ static uint32_t chan_poll(struct handle* handle, uint32_t emask, bool finalize);
 static void chan_handle_destroy(struct handle* handle);
 
 static struct ipc_port* port_find_locked(const char* path);
-static int port_attach_client(struct ipc_port* port, struct ipc_chan* client);
+static int port_attach_client_locked(struct ipc_port* port,
+                                     struct ipc_chan* client);
 static void chan_shutdown(struct ipc_chan* chan);
 static void chan_add_ref(struct ipc_chan* conn, struct obj_ref* ref);
 static void chan_del_ref(struct ipc_chan* conn, struct obj_ref* ref);
@@ -260,14 +261,15 @@ static void port_shutdown(struct handle* phandle) {
 
     LTRACEF("shutting down port %p\n", port);
 
-    /* detach it from global list if it is in the list */
+    is_startup_port = trusty_app_is_startup_port(port->path);
+
+    /* detach from global list and walk pending_list under the same lock —
+     * chan_handle_destroy(client) reaches server via client->peer and
+     * frees it under ipc_port_lock; we must hold that too */
     mutex_acquire(&ipc_port_lock);
     if (list_in_list(&port->node)) {
         list_delete(&port->node);
     }
-    mutex_release(&ipc_port_lock);
-
-    is_startup_port = trusty_app_is_startup_port(port->path);
 
     /* tear down pending connections */
     struct ipc_chan *server, *temp;
@@ -316,10 +318,8 @@ static void port_shutdown(struct handle* phandle) {
                 ASSERT(client->path);
 
                 /* Add client to waiting_for_port list */
-                mutex_acquire(&ipc_port_lock);
                 if (client->state == IPC_CHAN_STATE_CONNECTING)
                     add_to_waiting_for_port_list_locked(client);
-                mutex_release(&ipc_port_lock);
             }
 
             /* Drop local ref */
@@ -334,9 +334,14 @@ static void port_shutdown(struct handle* phandle) {
 
         /* pending server channel in not in user context table
          * but we need to decrement ref to get rid of it
+         * Ideally this would call handle_decref(&server->handle), but
+         * that will deadlock as ipc_port_lock is already held.
+         * Therefore close directly.
          */
-        handle_decref(&server->handle);
+        chan_shutdown(server);
+        chan_del_ref(server, &server->handle_ref);
     }
+    mutex_release(&ipc_port_lock);
 }
 
 /*
@@ -396,7 +401,7 @@ int ipc_port_publish(struct handle* phandle) {
             remove_from_waiting_for_port_list_locked(client, &tmp_client_ref);
 
             /* try to attach port */
-            int err = port_attach_client(port, client);
+            int err = port_attach_client_locked(port, client);
             if (err) {
                 /* failed to attach port: close channel */
                 LTRACEF("failed (%d) to attach_port\n", err);
@@ -733,9 +738,15 @@ int ipc_port_check_access_peer_id(uint32_t port_flags,
     return ERR_ACCESS_DENIED;
 }
 
-static int port_attach_client(struct ipc_port* port, struct ipc_chan* client) {
+/*
+ *  Attach a client to a port.  ipc_port_lock must be held.
+ */
+static int port_attach_client_locked(struct ipc_port* port,
+                                     struct ipc_chan* client) {
     int ret;
     struct ipc_chan* server;
+
+    DEBUG_ASSERT(is_mutex_held(&ipc_port_lock));
 
     if (port->state != IPC_PORT_STATE_LISTENING) {
         LTRACEF("port %s is not in listening state (%d)\n", port->path,
@@ -861,7 +872,7 @@ int ipc_port_connect_async_peer_id(const struct trusty_peer_id* client_peer_id,
     port = port_find_locked(path);
     if (port) {
         /* found  */
-        ret = port_attach_client(port, client);
+        ret = port_attach_client_locked(port, client);
         if (ret)
             goto err_attach_client;
     } else {
