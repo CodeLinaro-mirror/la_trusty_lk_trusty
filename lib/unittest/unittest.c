@@ -274,5 +274,9 @@ int unittest_add(struct unittest* test) {
     ret = unittest_add_locked(test);
     mutex_release(&unittest_lock);
 
+    if (ret == NO_ERROR) {
+        dprintf(ALWAYS, "Loaded port test: %s\n", test->port_name);
+    }
+
     return ret;
 }
