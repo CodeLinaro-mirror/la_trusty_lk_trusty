@@ -366,7 +366,7 @@ static status_t arm_ffa_call_mem_share(size_t num_comp_mrd,
                                        uint32_t* total_len,
                                        uint32_t* fragment_len,
                                        uint64_t* handle) {
-    struct smc_ret8 smc_ret;
+    struct smc_ret18 smc_ret;
     struct ffa_mtd_v1_0* req_v1_0 = ffa_tx;
     struct ffa_mtd_v1_1* req_v1_1 = ffa_tx;
     size_t len;
@@ -387,8 +387,8 @@ static status_t arm_ffa_call_mem_share(size_t num_comp_mrd,
     }
 
     /* w3 and w4 MBZ since tx buffer is used, the rest SBZ */
-    smc_ret =
-            arm_smccc_invoke8(SMC_FC64_FFA_MEM_SHARE, len, len, 0, 0, 0, 0, 0);
+    smc_ret = arm_smccc_invoke8_ret18(SMC_FC64_FFA_MEM_SHARE, len, len, 0, 0, 0,
+                                      0, 0);
     switch ((uint32_t)smc_ret.r0) {
     case SMC_FC_FFA_SUCCESS:
         if (total_len) {
