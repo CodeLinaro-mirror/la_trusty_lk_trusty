@@ -178,6 +178,9 @@ status_t arm_ffa_mem_share_kernel_buffer(uint16_t receiver_id,
  */
 status_t arm_ffa_mem_reclaim(uint64_t handle);
 
+bool arm_ffa_is_sending_notifications_supported(void);
+bool arm_ffa_is_receiving_notifications_supported(void);
+
 /**
  * arm_ffa_rx_release() - Relinquish ownership of the RX buffer.
  *
