@@ -503,6 +503,144 @@ static status_t arm_ffa_call_mem_relinquish(
     }
 }
 
+static status_t arm_ffa_call_notification_set(uint16_t receiver_id,
+                                              uint64_t bitmap) {
+    struct smc_ret8 smc_ret;
+    uint32_t sender_receiver_id = ((uint32_t)ffa_local_id << 16) | receiver_id;
+    uint32_t flags = 0;
+
+    smc_ret = arm_smccc_invoke8(SMC_FC_FFA_NOTIFICATION_SET, sender_receiver_id,
+                                flags, (uint32_t)bitmap,
+                                (uint32_t)(bitmap >> 32), 0, 0, 0);
+
+    switch ((uint32_t)smc_ret.r0) {
+    case SMC_FC_FFA_SUCCESS:
+        return NO_ERROR;
+    case SMC_FC_FFA_ERROR:
+        switch ((int32_t)smc_ret.r2) {
+        case FFA_ERROR_NOT_SUPPORTED:
+            return ERR_NOT_SUPPORTED;
+        case FFA_ERROR_INVALID_PARAMETERS:
+            return ERR_INVALID_ARGS;
+        case FFA_ERROR_ABORTED:
+            return ERR_CANCELLED;
+        default:
+            TRACEF("Unexpected error %d\n", (int32_t)smc_ret.r2);
+            return ERR_NOT_VALID;
+        }
+    default:
+        TRACEF("Unexpected function id returned 0x%08lx\n", smc_ret.r0);
+        return ERR_NOT_VALID;
+    }
+}
+
+static status_t arm_ffa_call_notification_bind(uint16_t sender_id,
+                                               size_t bit_number) {
+    struct smc_ret8 smc_ret;
+    uint32_t sender_receiver_id = (uint32_t)sender_id << 16 | ffa_local_id;
+    uint32_t flags = 0;
+    if (bit_number >= 64)
+        return ERR_INVALID_ARGS;
+
+    uint64_t bitmap = 1ULL << bit_number;
+    smc_ret = arm_smccc_invoke8(SMC_FC_FFA_NOTIFICATION_BIND,
+                                sender_receiver_id, flags, (uint32_t)bitmap,
+                                (uint32_t)(bitmap >> 32), 0, 0, 0);
+
+    switch ((uint32_t)smc_ret.r0) {
+    case SMC_FC_FFA_SUCCESS:
+        return NO_ERROR;
+    case SMC_FC_FFA_ERROR:
+        switch ((int32_t)smc_ret.r2) {
+        case FFA_ERROR_NOT_SUPPORTED:
+            return ERR_NOT_SUPPORTED;
+        case FFA_ERROR_INVALID_PARAMETERS:
+            return ERR_INVALID_ARGS;
+        case FFA_ERROR_ABORTED:
+            return ERR_CANCELLED;
+        default:
+            TRACEF("Unexpected error %d\n", (int32_t)smc_ret.r2);
+            return ERR_NOT_VALID;
+        }
+    default:
+        TRACEF("Unexpected function id returned 0x%08lx\n", smc_ret.r0);
+        return ERR_NOT_VALID;
+    }
+    return NO_ERROR;
+}
+
+static status_t arm_ffa_call_notification_unbind(uint16_t sender_id,
+                                                 size_t bit_number) {
+    struct smc_ret8 smc_ret;
+    uint32_t sender_receiver_id = (uint32_t)sender_id << 16 | ffa_local_id;
+    uint32_t flags = 0;
+    if (bit_number >= 64)
+        return ERR_INVALID_ARGS;
+
+    uint64_t bitmap = 1ULL << bit_number;
+    smc_ret = arm_smccc_invoke8(SMC_FC_FFA_NOTIFICATION_UNBIND,
+                                sender_receiver_id, flags, (uint32_t)bitmap,
+                                (uint32_t)(bitmap >> 32), 0, 0, 0);
+
+    switch ((uint32_t)smc_ret.r0) {
+    case SMC_FC_FFA_SUCCESS:
+        return NO_ERROR;
+    case SMC_FC_FFA_ERROR:
+        switch ((int32_t)smc_ret.r2) {
+        case FFA_ERROR_NOT_SUPPORTED:
+            return ERR_NOT_SUPPORTED;
+        case FFA_ERROR_INVALID_PARAMETERS:
+            return ERR_INVALID_ARGS;
+        case FFA_ERROR_ABORTED:
+            return ERR_CANCELLED;
+        default:
+            TRACEF("Unexpected error %d\n", (int32_t)smc_ret.r2);
+            return ERR_NOT_VALID;
+        }
+    default:
+        TRACEF("Unexpected function id returned 0x%08lx\n", smc_ret.r0);
+        return ERR_NOT_VALID;
+    }
+    return NO_ERROR;
+}
+
+static status_t arm_ffa_call_notification_get(
+        struct arm_ffa_notification_bitmaps* out) {
+    struct smc_ret8 smc_ret;
+    uint32_t sender_id_vcpu = ((uint32_t)ffa_local_id);
+    uint32_t flags =
+            FFA_NOTIFICATION_GET_RETURN_SP | FFA_NOTIFICATION_GET_RETURN_VM |
+            FFA_NOTIFICATION_GET_RETURN_SPM | FFA_NOTIFICATION_GET_RETURN_HYP;
+
+    smc_ret = arm_smccc_invoke8(SMC_FC_FFA_NOTIFICATION_GET, sender_id_vcpu,
+                                flags, 0, 0, 0, 0, 0);
+    LTRACEF("FFA_NOTIFICATION_GET returned %lx, with r2 %lx\n", smc_ret.r0,
+            smc_ret.r2);
+    switch ((uint32_t)smc_ret.r0) {
+    case SMC_FC_FFA_SUCCESS:
+        out->sp = ((uint64_t)smc_ret.r3 << 32) | (uint32_t)smc_ret.r2;
+        out->vm = ((uint64_t)smc_ret.r5 << 32) | (uint32_t)smc_ret.r4;
+        out->spm = smc_ret.r6;
+        out->hyp = smc_ret.r7;
+        return NO_ERROR;
+    case SMC_FC_FFA_ERROR:
+        switch ((int32_t)smc_ret.r2) {
+        case FFA_ERROR_NOT_SUPPORTED:
+            return ERR_NOT_SUPPORTED;
+        case FFA_ERROR_INVALID_PARAMETERS:
+            return ERR_INVALID_ARGS;
+        case FFA_ERROR_ABORTED:
+            return ERR_CANCELLED;
+        default:
+            TRACEF("Unexpected error %d\n", (int32_t)smc_ret.r2);
+            return ERR_NOT_VALID;
+        }
+    default:
+        TRACEF("Unexpected function id returned 0x%08lx\n", smc_ret.r0);
+        return ERR_NOT_VALID;
+    }
+}
+
 static status_t arm_ffa_call_rxtx_map(paddr_t tx_paddr,
                                       paddr_t rx_paddr,
                                       size_t page_count) {
@@ -1157,7 +1295,17 @@ status_t arm_ffa_mem_address_range_get(struct arm_ffa_mem_frag_info* frag_info,
     }
 
     if (addr) {
-        *addr = (paddr_t)frag_info->address_ranges[frag_idx].address;
+        uint64_t addr64 = frag_info->address_ranges[frag_idx].address;
+        if ((paddr_t)addr64 != addr64) {
+            /*
+             * On arm32, paddr_t is 32-bit. Reject addresses that do not fit
+             * rather than silently mapping the truncated low 32 bits.
+             */
+            TRACEF("address 0x%" PRIx64 " does not fit paddr_t at %zu\n",
+                   addr64, index);
+            return ERR_IO;
+        }
+        *addr = (paddr_t)addr64;
     }
     if (size) {
         *size = page_count * FFA_PAGE_SIZE;
